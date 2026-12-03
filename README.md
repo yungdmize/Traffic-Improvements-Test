@@ -1,6 +1,8 @@
 # Traffic Improvements (test)
 
-A BeamNG.drive traffic mod (in game it is called Traffic Driver Styles) made for BeamNG.Earth (it also works on stock maps). Every traffic driver gets a style instead of all of them driving at exactly the limit: **calm**, **normal** or **reckless**. Drivers keep to their lanes and overtake (on multi-lane roads and on the oncoming lane), use turn signals, move over when you honk or flash, take speed cameras into account, and respawned cars start at a sensible speed without running into each other. The detailed description below is in Russian.
+A traffic mod for BeamNG.drive, made for **BeamNG.Earth** (most of it also works on stock maps). Every traffic driver gets a style instead of everyone driving at exactly the speed limit, and the traffic keeps to its lanes, overtakes, signals, moves over for you and starts sensibly after a respawn. In game it is called **Traffic driver styles**.
+
+> ⚠️ **Test version.** Made and tested on **BeamNG.Earth 1.10.1-beta** only. It is meant to be built into BeamNG.Earth itself ([PR #1620](https://github.com/TecnaGamer/BeamNG.Earth/pull/1620)); this add-on is for testing until then and will be retired after that.
 
 ## Install
 
@@ -8,9 +10,155 @@ A BeamNG.drive traffic mod (in game it is called Traffic Driver Styles) made for
 
 **By hand:** download `traffic_driver_styles.zip` from the [latest release](../../releases/latest) and drop it, still zipped, into the `mods` folder of your BeamNG user folder (`%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\mods`).
 
-In game press **O** for the settings window (style shares, lanes, cameras, mod cars in traffic, the speed sign).
+In game press **O** for the settings window.
+
+## Driver styles
+
+| Style | Default share | How it drives |
+|---|---|---|
+| **calm** | 30 % | At the limit or a little under it (down to −6 %). Gentle acceleration and braking. Slows down early before a sign with a lower limit. |
+| **normal** | 55 % | +4…+19 km/h on fast roads, +3…+12 km/h in town (limit under 60). Brakes later before a lower limit. |
+| **reckless** | 15 % | No speed cap: as fast as the car, the bends and the traffic ahead allow. AI aggression 0.55–0.72 (the share of tyre grip the game's AI is allowed to use): accelerates hard and takes bends fast. |
+
+A new style is drawn every time the game creates a traffic car anew.
+
+- **The style by the car** (*Pick the style by the car*, on by default). The style is picked for the car the game already gave the traffic, not the other way round (changing the car would mean reloading it). From the configuration's power, weight and 0–100 time the mod works out how "hot" the car is: 0 below 90 hp/t and 10 s to 100, 1 from 200 hp/t or 5 s. A hot car (e.g. a 420 hp Bolide) gets a reckless driver about 6 times in 10 and rarely a calm one; an ordinary one (Covet, 89 hp per 1051 kg) about 3 in 100; heavy vans and trucks (from 2.5 t) are reckless less often and calm more often. The shares in the window stay the base, so the final mix depends on the cars BeamNG.Earth gives the traffic in that region.
+- **Where the limit comes from.** On BeamNG.Earth it is the posted limit of the road (OpenStreetMap `maxspeed`). On other maps it is the limit of the game's road graph, the one the traffic keeps to without the mod.
+- **What the mod controls.** The speed cap, the aggression and lane moves. Braking for bends, junctions, traffic lights and cars ahead stays with the game's AI.
+- **Cars it leaves alone.** The police, chases, cars fleeing after a crash and the player's car.
+- **Weather** (BeamNG.Earth). Calm and normal drivers are up to 15 % slower in rain and up to 30 % in snow.
+- **Lower limit ahead.** Drivers slow down before a sign with a lower limit, not after it.
+- **BeamNG.Earth's own speeding.** While the mod is on, Earth's own traffic speeding (at most +18 %) and its highway overtaking are switched off so the two don't fight over the same cars; they come back when the mod is switched off.
+- **Police.** The game's police may chase a traffic driver who is clearly speeding (over 1.2× the limit and over 60 km/h), so reckless drivers get caught now and then.
+- **Yellow lights** (*Reckless drivers run yellow lights*). Reckless drivers go through on yellow instead of braking for it. Only their view of the signal is changed; red lights and stop signs they still keep to.
+- **Left-hand traffic.** The driving side is read from the map's road rules (BeamNG.Earth sets it by country) and everything is mirrored: the lane by style, passing on the inner lane and on the oncoming lane, who is "outside" when driving side by side, the lane on respawn, and lanes guessed for roads without lane data.
+- **Pause.** While the game is paused (or physics stands still) the mod's clock stops too: it sends nothing to the cars and logs nothing.
+
+## Lanes and overtaking
+
+### Roads with two or more lanes each way (*Two lanes one way*)
+
+- **Lane by style.** On two lanes everyone keeps right, reckless drivers too: they move left only to overtake. About 30 % of reckless drivers (decided for every new driver) stay in the left lane the whole way, for realism (`reckless (left)` on the label). On three or more lanes each driver has a place across the road: calm 0–0.3, normal 0.15–0.6, reckless 0.4–0.8 (0 = rightmost, 1 = leftmost). With the default mix, right to left: 3 lanes 52 % / 40 % / 8 %; 4 lanes 37 / 38 / 19 / 6 %; 5 lanes 26 / 34 / 30 / 5 / 5 %. The leftmost lane is left to overtaking and the left-lane reckless drivers.
+- **Respawned straight into their lane.** The game puts a respawned car in a random lane (half of them ended up on the left). The mod picks the lane by style, both for BeamNG.Earth's respawns and the stock traffic's. If the spot is taken (another car within 15 m in that lane, or one heading there that arrives within 3 s), the nearest free lane is used; if all are taken, the game decides.
+- **Overtaking.** A reckless driver stuck behind a slower car for more than 2 s moves into the free lane on the left and back right after passing. Normal and calm drivers overtake too when stuck behind a car slower than 85 % of what they want (a truck): normal after 4 s, calm after 6 s.
+- **The other side.** If there is no lane on the left (already leftmost) or it is busy, the stuck driver passes on the right, if the right lane is free (30 m behind, 50 m ahead) and has nobody slower than the car holding it up within 120 m.
+- **Reckless drivers cut in closer.** When passing on a multi-lane road, a reckless driver moves over with 12 m free behind in the new lane instead of 30 (more if the car behind is faster).
+- **Pause after a pass:** 5 s on multi-lane roads (10 s on the oncoming lane).
+- **Only on straight road.** Any lane move needs the road to turn no more than 8° over the next 4 s of driving (at least 150 m). The move itself is spread over 4 s of driving, at least 60 m. Moves back to the style's lane also need no junction or fork within 400 m (the AI takes its lane for the turn early).
+- **Not right after a spawn.** No lane changes for the first 6 s after a car appears, nor while its speed changes by more than 2 m/s up or 3.5 m/s down in a second.
+- **When a lane is free.** 30 m behind (plus 5 s of closing on a faster car: at 200 km/h against 90 that is ~180 m) and 50–60 m ahead, no junction within 100 m, and nobody moved into that lane nearby in the last 5 s.
+- **Watching the target lane.** During the move the car checks the target lane every half second. If someone turns up beside it (6 m behind to 8 m ahead) or will be beside it within 2.5 s, and it is not past the middle yet, it goes back.
+- **Not hanging on the lane line.** After a move the mod checks where the car ended up. If it is stuck between lanes, it gets one extra nudge to the centre of the nearest lane.
+- **Not arguing with the route.** If a car moves back by itself within 90 s of a successful move, it needs that lane for its route: it is left alone for 45 s, then 90, then 180 (at most 240).
+- **Road graph reloads mid-move.** BeamNG.Earth rebuilds the road graph now and then, and the AI then replans into the lane nearest to the car, which undid half-finished moves (weaving). The mod re-sends the rest of the move 0.3 s after a reload, once, if the target lane is still free; otherwise the move is dropped.
+- **Moves that do nothing.** If a lane change has no effect, the next try is after 10 s, then 20 s; after three failures in a row the car is left alone for 4 minutes. Never more often than every 12 s.
+- **Not cutting in front of the player.** While someone is closing fast from behind in the car's lane, it doesn't change lanes either way: the faster car will go round. For the player there is a zone from 15 m ahead to 40 m behind (more when closing) in the car's lane, the target lane and between them. A player slowly ahead in the same lane can be overtaken.
+- **The player just following.** If the player follows in the car's own lane without closing (under 1.5 m/s difference) and in the middle of the lane, the player doesn't block the car's lane moves (overtaking, dodging, going back to its lane).
+- **Not driving side by side.** If two cars run next to each other in neighbouring lanes for 4 s (within 12 m, under 7 km/h difference), the right one slows by 7 km/h for 8 s and the left one speeds up as much, so they separate.
+
+### Turn signals
+
+The game's AI only signals before turns at junctions, so the mod switches the indicator on itself, towards the lane change: calm drivers about 2 s before the move, normal about 1 s, reckless with the move. If the lane gets busy meanwhile, the move is cancelled and the signal goes off. It switches off a second after the move ends. Signals are also used when dodging an obstacle, when a move is aborted (the other way), and when pulling out onto the oncoming lane and back. Not for small nudges under 1 m and not over the hazard lights; the AI's own junction signals are left alone.
+
+### You and the traffic
+
+- **Honk or flash and they move over.** The mod watches the horn and the high beams of your car. Honk or flash, and any car (any style) ahead of you in your lane within 70 m moves one lane to the right (left in left-hand traffic), with the indicator. The signal is remembered for 10 s: if the right lane is busy now, the car moves as soon as it clears. It may pull in front of a car in that lane that is 12 m behind (more if faster). Straight road only. The car then stays there for 20 s. No lane on the right: nothing happens.
+- **Push a reckless driver and it speeds up.** If a reckless driver is tailgated in its lane (closer than 18 m or 1 s, the car behind keeping up) for more than 1.5 s, and its lane ahead is clear (80 m or 3 s) on a straight road, it drives harder: +0.2 aggression, at most 0.92, for another 6 s after you back off. A car appearing ahead ends it at once. Speed limits from cameras and the edge of the loaded ground still apply.
+
+### Roads with one lane each way (*One lane each way*)
+
+A reckless driver overtakes a slow car on the oncoming lane when it is clear:
+
+- **When.** The slow car is within 45 m, slower than the reckless driver wants (1.5× the limit, at least limit + 29 km/h) and no faster than 1.25× the limit + 7 km/h, for 2 s.
+- **Normal drivers too.** A normal driver overtakes on the oncoming lane when the car ahead has been slower than the limit and slower than 90 % of what it wants for 5 s, with a smaller speed margin (+8 m/s instead of +11) and twice the clear distance (120 m instead of 60). Its cap while passing: the passed car's speed + 12 m/s, at most 1.3× the limit. Calm drivers never use the oncoming lane.
+- **The plan.** The pass must take at most 9 s; the road must be straight for the whole manoeuvre (no more than 10° of turn), with no junction. The speed margin comes from the car's power (hp per tonne ÷ 12, from 4 m/s up to the style's margin) and the time includes its acceleration (hp/t ÷ 35, 1–3.5 m/s²), so weak cars don't start hopeless passes.
+- **Oncoming lane clear.** It must be free for `time × (own speed + oncoming speed) + 60 m`. An oncoming car out of sight is assumed to come at the limit, at least 90 km/h. Parked cars count as obstacles on the oncoming lane.
+- **The lane already in use.** No pass when another car going our way is already on the oncoming lane (someone else overtaking), from 40 m behind (plus 4 s if faster) to 60 m ahead.
+- **Not with a faster car behind.** If a faster car is closing in the same lane (15 km/h or more, within 30 m plus 6 s of closing), the driver doesn't pull out: that one is about to overtake.
+- **The whole queue.** All cars ahead in its lane with gaps under 35 m are overtaken together; the plan runs to the last of them.
+- **The end.** 12 m ahead of the last car of the queue it moves back into its lane, smoothly over 4 s of driving (at least 60 m).
+- **Aborting.** An oncoming car less than 3.5 s away, or any car on the oncoming lane closer than 40 m: back into its lane and drop back behind the queue for 4 s. If it is already 8+ m ahead of the last car it just pulls in ahead without braking. No progress of 3 m along the queue in 7 s: back at once, next try in 25 s, after it is back in lane, first letting the passed car get 8 m ahead (at most 6 s). A pass is also given up after 14 s. Every abort in a row doubles the wait before the next try (10 → 20 → 40 s, at most 120).
+- **Roads without lane data.** Lanes are guessed from the width: two-way from 5.5 m one lane each way, from 12 m two; one-way one lane per 3.5 m (1–4).
+- **U-turns in a jam.** The stock AI turns round after standing 4 s facing another car, sometimes across the road in several moves. The mod sets the wait to 10 s, and the longest wait at a busy junction to 5 s instead of 2 (a free junction: it goes at once).
+
+## Respawns
+
+- **Not taken away in sight.** BeamNG.Earth respawns cars at the edge of the loaded ground and before dead ends. The mod doesn't let it take away a car you can see: closer than 350 m, within ±70° of the camera's view and not behind a building (closer than 80 m to the camera or 60 m to your car it always counts as seen: side window, mirror). Such a car is kept while it is more than 15 m from the edge of the ground (at most 8 s if the edge is unknown). The same goes for the stock traffic's own respawns.
+- **Slowing at the edge.** A seen car within 150 m of you heading for the edge of the ground less than 90 m away slows below your speed (not under 60 % of the limit): you catch up, the ground moves on, and it needn't be taken away.
+- **The car pool.** When BeamNG.Earth lowers the number of active cars, the game's pool hides the first cars on its list wherever they are. The mod reorders the list first: unseen and far cars go first.
+- **Already transparent cars** are not held: holding one left it driving around invisible.
+- **Starting at speed** (*Respawned cars start at their speed*). Earth pushes a respawned car to 90 % of the road's AI speed. The mod takes it on to its style's cap, at most the limit + 10 % (reckless: limit + 15 %, at most 162 km/h; beyond that it speeds up by itself). Not within 20 m of a junction, not with a bend over 20° within 150 m, and no faster than a car ahead in its lane. Every push, Earth's included, is spread over at least 0.5 s and the wheels are not spun up in one step: a one-frame push set cars swaying.
+- **No faster than the car ahead allows.** Earth's own launch (0.4 s after a respawn) looks at no car ahead. When it put a mod car (pushed to 14 m/s at most) and a stock car 20 m behind it in the same second, the one behind was at 31 m/s a second later and ran into it. Now, for the first second after a respawn, the mod finds the car ahead in the lane (within 100 m) and caps the push at that car's speed plus the gap beyond 12 m closed in 4 s. Under 3 m/s: no push at all, the car drives off by itself.
+- **Away from a car closing in.** If a car is put on the road with another closing fast behind it in its lane (arriving within 4 s, at least 15 m away), it is pushed at once (0.15 s) to that car's speed, at most 130 km/h. Weak cars (under 100 hp/t: vans, pickups) only get their usual start speed; "closing speeds" over 90 m/s are ignored (a just-teleported car reports its jump as speed).
+
+## BeamNG.Earth fixes
+
+- **Longer AI road graph, farther respawns** (*BeamNG.Earth: longer AI road graph, respawns farther*, on by default). Earth's AI graph ends with the loaded ground (~450 m): at the edge the AI sees a dead end, brakes and turns round across the road, so Earth respawns cars every 10–30 s near the player. The mod changes:
+
+  | What | Earth | With the mod |
+  |---|---|---|
+  | AI planning graph past the loaded ground ("halo"), town | 0 m | 300 m |
+  | The same on highways | 0 m | 650 m |
+  | Respawn behind | 60–300 m | 120–300 m |
+  | Respawn ahead | 100–200 m | 180–300 m; if you are faster than the traffic, 7–11 s of closing (at 236 km/h ≈ 290–450 m) |
+  | Oncoming cars ahead | 170–290 m | 270–370 m |
+
+  The halo is Earth's own fix for this (its authors switched it off for 4–5 % fps). If fps drops noticeably, untick it.
+- **Invisible obstacles on the road** (*Invisible obstacles on the road*, on by default). Earth's trees only change their collision when collision is rebuilt, so a removed tree stays solid until then, and Earth delays rebuilds (up to 30 s below 90 km/h). Traffic cars within 320 m of you look ahead with rays (4 s of driving, 15–150 m, centre at two heights and both front corners). Something on the road and over 0.35 m high with no visible tree near it is an invisible obstacle: the mod asks Earth to rebuild collision there. A car you don't see is moved elsewhere; one you see moves to a free neighbouring lane if there is one, otherwise brakes smoothly (3 m/s²) and stops 20 m before it, until you look away (then it is moved) or for 20 s at most.
+- **Visible objects in the lane.** The game's AI only avoids cars, not static objects. Earth sometimes puts an OpenStreetMap building or concrete blocks on the road, and terrain sometimes sticks up through it. Anything in the car's path counts as an obstacle now, visible or not, handled the same way.
+- **Pits.** Where the ground caves in across the road, the mod checks the ground ahead every 4 m; a drop of 1.2 m between points (or no ground at all) is a pit: the car is moved, or stops 20 m before the edge, and Earth is asked to rebuild there.
+- **Removed trees rebuilt at once.** Every 0.5 s the mod compares Earth's solid trees with the last time; if one disappeared within 400 m of you, it asks for a collision rebuild and shortens Earth's rebuild interval (6 s → 1 s) until it is done.
+- **Far tree clumps not solid.** Earth's "far clumps" (one stand-in model for a whole forest square) had collision as big as the square, road included. The mod makes them non-solid; the single trees they replace up close stay solid. In a forest this took crashes from about 13 in 4 minutes to one.
+
+## Mod cars in traffic
+
+*Mod cars in traffic*, off by default. BeamNG.Earth's traffic is only the game's simplified cars (`simple_traffic`). With this on, your installed mod cars (cars and trucks, no police configurations) join the traffic, at most *Mod cars at most* of them (1–8, default 3).
+
+- One at a time, 20 s apart, out of sight, then they drive and respawn like any traffic car. Every model is equally likely however many configurations it has; models not on the road yet go first. Your own saved configurations are not used.
+- **The cost.** A mod car is a full, heavy model: the first spawn of each model hitches the game for a second or two, and each one costs fps.
+- **Soft launch.** Earth's respawn push is spread over at least 0.5 s for them, without spinning the wheels up, and capped at 50 km/h (a 75 hp rear-drive car pushed to 87 km/h spun out). They take it from there themselves.
+- **Models that "crash" on spawn are dropped.** If a mod car twice registers a crash below 8 m/s in its first 4 s, its model is taken out of the traffic for good (listed in the window with *Allow them again*).
+- **Stuck ones are removed.** A mod car standing for 12 s by itself (40 m clear ahead, no junction) is respawned, even if you are looking.
+- **No invisible cars.** If the traffic made a mod car transparent and couldn't take it away, the mod moves it elsewhere after 2 s and makes it visible again 2 s later.
+- **Style.** From the power and weight in the mod's `info_*.json` (or the nearest configuration by name, or the brand and model name: Lamborghini, Ferrari, Porsche, AMG… count as hot).
+- They are removed when the option is turned off, the number is lowered, traffic is switched off or the mod is unloaded.
+
+## Speed cameras
+
+*Real speed cameras (OpenStreetMap): traffic slows for them*.
+
+- **Data.** Real cameras from OpenStreetMap (`highway=speed_camera`) ship with the mod: `data/cameras_ru.csv`, 11,750 cameras in Russia. The game's Lua can't reach the internet, so other countries are downloaded outside the game.
+- **Your country.** On BeamNG.Earth the window has *Download cameras: XX* (the country you are driving in): it saves a page `trafficDriverStyles/download_cameras_XX.html` in your user folder and shows it in Explorer. Open it: it asks the public Overpass servers in turn and saves `cameras_XX.csv` to your downloads. Only the country code is sent. Put the file into `trafficDriverStyles/cameras/` (*Open the folder*) and press *Reload*. Or run `powershell -File tools\update_cameras.ps1 DE` from this repository.
+- **Traffic.** Cars brake for a camera in advance and speed up again 25 m after it: calm drivers to the camera's limit, normal up to +9 km/h, reckless up to +15 km/h. The limit is the camera's `maxspeed`, else the road's.
+- **You.** 500 m before a camera on your way: "Camera in 300 m · 60 km/h" (*Tell me of a camera ahead*). With labels on, a yellow CAMERA tag hangs over each camera.
+- BeamNG.Earth only (it needs Earth's latitude/longitude to game coordinates).
+
+## Speed limit sign on screen
+
+*Speed limit sign on the screen*, on by default. The limit of the road you are on, in km/h (in mph in countries with miles, rounded to 5), drawn as in the country you are in: US and Puerto Rico white SPEED LIMIT plate, Canada MAXIMUM, Sweden/Finland/Iceland yellow circle, Japan blue digits, elsewhere the white circle with a red ring. A camera within 1.5 km ahead shows as `CAM 350 m` under it. Drag it with the mouse to move it.
+
+## The window (O)
+
+Rebind it in Options → Controls → Gameplay → "Traffic driver styles: open the window", or open it from the console (`~`): `extensions.trafficDriverStyles.toggleWindow()`. In it you can switch the mod on or off, set the style shares, give every car a new driver (*New drivers for every car*), turn on labels over the cars (style, cap / limit, speed) and every option named above. Settings are saved in `settings/trafficDriverStyles.json` in the game's user folder.
+
+## Logs and bug reports
+
+The add-on logs the traffic by default for testing (*Traffic log*): `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\trafficDriverStyles\log_*.jsonl`, one file per session. If something odd happens, note roughly when, and send the latest log with a description.
+
+BeamMP: the main target is single player; with BeamMP the traffic is shared between players and that is not properly tested yet.
+
+## Build and tests
+
+```
+powershell -File build.ps1          # dist/traffic_driver_styles.zip
+lua5.3 tests/test_styles.lua        # from the project folder; every tests/test_*.lua the same way
+```
 
 ---
+
+# Русская версия
+
+Подробное описание на русском (с историей правок и случаями из логов).
 
 ## Установка
 
