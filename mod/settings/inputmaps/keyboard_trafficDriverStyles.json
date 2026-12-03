@@ -1,0 +1,6 @@
+{
+  "displayName": "Keyboard",
+  "bindings":[
+    {"control":"o", "action":"trafficDriverStyles_window"}
+  ]
+}

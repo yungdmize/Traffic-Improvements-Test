@@ -1,0 +1,10 @@
+{
+"trafficDriverStyles_window": {
+"cat": "gameplay",
+"order": 90,
+"ctx": "tlua",
+"onDown": "if trafficDriverStyles then trafficDriverStyles.toggleWindow() end",
+"title": "Traffic driver styles: open the window",
+"desc": "Shares of calm, normal and reckless traffic drivers, labels over the cars (O)."
+}
+}
