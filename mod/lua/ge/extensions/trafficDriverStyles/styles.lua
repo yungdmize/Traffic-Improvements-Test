@@ -21,6 +21,8 @@ S.DEFAULTS = {
   -- brake for a dead end there and turn round across the road; the respawned cars farther from the player
   earthTuning = true,
   noPopOut = true,       -- a car the player sees is not respawned (taken away) for up to S.POP.MAX_DEFER_S
+  sightShield = true,    -- camera-cone FOV + 85m surround bubble + 2.5s glance grace shield & forward-runway cut guard
+  horizonSpawn = true,   -- far-horizon highway & 2-lane undivided oncoming/ahead rolling spawns (bypassed at town speeds)
   launch = true,         -- a respawned car starts at its style's speed, not crawling up from a standstill
   matchCars = true,      -- the style picked by the car: a hot car mostly gets a reckless driver, a heavy one a calm one
   hud = true,            -- the road's speed limit as a sign on the screen, the distance to a camera ahead under it
@@ -123,9 +125,9 @@ S.ORDER = { 'calm', 'normal', 'reckless' }
 
 -- What the settings file keeps: the window's switches and the shares. The ranges stay the mod's (a saved copy of them
 -- kept the old reckless aggression after an update: the log of 2026-11-29 8:07).
-S.SAVED_KEYS = { 'on', 'labels', 'lookahead', 'weather', 'takeOverEarth', 'log', 'earthTuning', 'noPopOut', 'launch',
-                 'cameras', 'cameraWarn', 'matchCars', 'lanes', 'overtake', 'hud', 'runYellow', 'modCars', 'modCarsMax', 'modCarsBad',
-                 'obstacles', 'mpLocalTraffic', 'shares' }
+S.SAVED_KEYS = { 'on', 'labels', 'lookahead', 'weather', 'takeOverEarth', 'log', 'earthTuning', 'noPopOut', 'sightShield',
+                 'horizonSpawn', 'launch', 'cameras', 'cameraWarn', 'matchCars', 'lanes', 'overtake', 'hud',
+                 'runYellow', 'modCars', 'modCarsMax', 'modCarsBad', 'obstacles', 'mpLocalTraffic', 'shares' }
 
 -- A car is "seen" (not to be taken away in front of the player): within VIEW_M of the camera, within VIEW_COS of its
 -- forward direction (cos 70 degrees), not behind a building (a ray from the camera hits nothing before it). Kept at
@@ -199,7 +201,7 @@ end
 -- AROUND_M: closer than this to the camera a car counts as seen whichever way the camera looks (beside the car, in the
 -- side window or the mirror, at 90 degrees or more off the camera's way: "cars go in view in the next lane, 2 m away",
 -- the user 2026-11-29). playerD: its distance to the player's car (nil: not known): within AROUND_PLAYER_M, seen too.
-S.POP.AROUND_M = 80
+S.POP.AROUND_M = 85
 S.POP.AROUND_PLAYER_M = 60
 function S.seen(c, f, p, occludedAt, playerD)
   local dx, dy, dz = p.x - c.x, p.y - c.y, (p.z or 0) - (c.z or 0)

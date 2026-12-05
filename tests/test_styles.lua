@@ -21,8 +21,9 @@ local st2 = S.merge({ shares = { calm = 150, normal = 'x' }, labels = true, norm
 check('merge: clamps, keeps types', st2.shares.calm == 100 and st2.shares.normal == 55 and st2.labels == true and st2.junk == nil)
 check('merge: saved ranges are not taken (the mod\'s own)', st2.normal.overRoad[1] == 4 and st2.reckless.aggression[1] == 0.55)
 check('merge: defaults untouched', S.DEFAULTS.shares.calm == 30 and S.DEFAULTS.normal.overRoad[1] == 4)
-local st3 = S.merge({ on = false, cameras = false, labels = true })
-check('merge: a switch saved off stays off', st3.on == false and st3.cameras == false and st3.labels == true and st3.log == true)
+local st3 = S.merge({ on = false, cameras = false, labels = true, horizonSpawn = false, sightShield = false })
+check('merge: a switch saved off stays off', st3.on == false and st3.cameras == false and st3.labels == true and st3.log == true
+  and st3.horizonSpawn == false and st3.sightShield == false)
 
 -- picking a style
 local sh = { calm = 30, normal = 55, reckless = 15 }
