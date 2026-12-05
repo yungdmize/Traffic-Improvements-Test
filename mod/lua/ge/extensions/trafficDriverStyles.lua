@@ -20,6 +20,8 @@ local LN = require('trafficDriverStyles/lanes')
 local SIG_HOOK = require('trafficDriverStyles/sighook')
 local MC = require('trafficDriverStyles/modcars')
 local OB = require('trafficDriverStyles/obstacles')
+local SP = require('trafficDriverStyles/spawning')
+local BR = require('trafficDriverStyles/bridgereport')
 -- Mod cars in the traffic (modcars.lua): ids (id -> {model, config, tries, checkAt}), the one being spawned, when next
 local modCars = { ids = {}, spawning = nil, nextAt = nil, list = nil }
 local modCarsAt = 0
@@ -36,6 +38,15 @@ local cars = {}              -- id -> { d (the driver), respawn, sent, sentMode,
 local timer, clock = 0, 0
 local earthOff = false       -- (BeamNG.Earth's own speeding switched off by this mod)
 local win = nil              -- imgui window state
+local shieldState = { shielded = {}, lastInSight = {}, fadeSaves = 0 }
+local launchWait = {}        -- id -> pre-roll rolling-launch state
+local launchCount = {}       -- id -> last respawnCount seen by spawning scanner
+local orphanPreRoll = {}     -- id -> clock when first seen in orphaned preRoll
+local conflictCache = {}     -- id -> { at, v }
+local lastTeleport = {}      -- id -> clock of last horizon/conflict recycle
+local lastSpawnScan = -math.huge
+local nextPlatoonSlot, lastPlatoonAt = 0, -math.huge
+local oncomingTurn = false
 
 local function loadSettings()
   local ok, saved = pcall(jsonReadFile, SETTINGS_FILE)
@@ -276,6 +287,234 @@ local function invisible(id)
 end
 M._invisible = invisible     -- (tests)
 
+local function earthBlock()
+  local tp = package.loaded['beamngEarth/terrainpatch']
+  local okB, b = pcall(function() return tp and tp.block and tp.block() end)
+  if okB and type(b) == 'table' and tonumber(b[1]) and tonumber(b[4]) then return b end
+  return nil
+end
+
+local function earthCuts()
+  local ng = package.loaded['beamngEarth/navgraph']
+  if not (ng and type(ng._cuts) == 'function') then return nil end
+  local ok, c = pcall(ng._cuts)
+  return ok and type(c) == 'table' and c or nil
+end
+
+local function earthCollideReach(speed)
+  local roads = package.loaded['beamngEarth/roads']
+  if not (roads and type(roads.collideRadius) == 'function') then return nil end
+  local ok, r = pcall(roads.collideRadius, speed)
+  return ok and tonumber(r) or nil
+end
+
+local function isPlayerVeh(id)
+  local pid = be and be.getPlayerVehicleID and be:getPlayerVehicleID(0) or -1
+  return id ~= nil and id == pid
+end
+
+local function playerPoseVel()
+  local pv = getPlayerVehicle and getPlayerVehicle(0)
+  if not pv and be and be.getPlayerVehicleID then
+    local pid = be:getPlayerVehicleID(0)
+    if pid and pid >= 0 then pv = getObjectByID(pid) end
+  end
+  if not pv then return nil, nil, 0 end
+  local okP, pp = pcall(pv.getPosition, pv)
+  local okV, pu = pcall(pv.getVelocity, pv)
+  if not (okP and pp and okV and pu) then return okP and pp or nil, nil, 0 end
+  local sp = math.sqrt((pu.x or 0) ^ 2 + (pu.y or 0) ^ 2)
+  return pp, pu, sp
+end
+
+local function cameraTanHalfH()
+  local cam = rawget(_G, 'core_camera')
+  local fov = cam and cam.getFovDeg and tonumber(cam.getFovDeg()) or 65
+  local io = im and im.GetIO and im.GetIO() or nil
+  local sz = io and io.DisplaySize or nil
+  return SP.cameraTanHalfH(fov, sz and sz.x, sz and sz.y)
+end
+
+local function aheadMetersOf(o)
+  if not (o and o.getPosition) then return nil end
+  local pp, pu, sp = playerPoseVel()
+  local p = o:getPosition()
+  if not (pp and p and pp.x and p.x) then return nil end
+  local ux, uy
+  if pu and sp > 1 then
+    ux, uy = pu.x / sp, pu.y / sp
+  else
+    local pv = getPlayerVehicle and getPlayerVehicle(0)
+    local f = pv and pv.getDirectionVector and pv:getDirectionVector() or nil
+    if f and f.x then
+      local fl = math.sqrt(f.x * f.x + f.y * f.y)
+      if fl > 1e-6 then ux, uy = f.x / fl, f.y / fl end
+    end
+  end
+  if not ux then return nil end
+  return (p.x - pp.x) * ux + (p.y - pp.y) * uy
+end
+
+local function carsAround(skipId)
+  local out = {}
+  local objs = rawget(_G, 'map') and map.objects or nil
+  if not objs then return out end
+  for oid, mo in pairs(objs) do
+    if oid ~= skipId and type(mo) == 'table' and mo.pos then
+      out[#out + 1] = {
+        x = mo.pos.x, y = mo.pos.y,
+        vx = mo.vel and mo.vel.x or 0, vy = mo.vel and mo.vel.y or 0,
+      }
+    end
+  end
+  return out
+end
+
+local function roadAtPos(x, y, z)
+  local m = rawget(_G, 'map') and map.getMap and map.getMap()
+  if not (m and m.nodes and map.findClosestRoad) then return nil end
+  local ok, n1, n2 = pcall(map.findClosestRoad, vec3(x, y, z or 0))
+  if not (ok and n1 and n2) then return nil end
+  local a, c = m.nodes[n1], m.nodes[n2]
+  local e = a and c and ((a.links and a.links[n2]) or (c.links and c.links[n1]))
+  if not e then return nil end
+  local inNode = e.inNode or n1
+  local outNode = e.outNode or n2
+  local inN, outN = m.nodes[inNode], m.nodes[outNode]
+  if not (inN and outN and inN.pos and outN.pos) then return nil end
+  local ex, ey = outN.pos.x - inN.pos.x, outN.pos.y - inN.pos.y
+  local el = math.sqrt(ex * ex + ey * ey)
+  if el < 0.1 then return nil end
+  local t = math.max(0, math.min(1, ((x - inN.pos.x) * ex + (y - inN.pos.y) * ey) / (el * el)))
+  local qx, qy = inN.pos.x + t * ex, inN.pos.y + t * ey
+  return {
+    dist = math.sqrt((x - qx) ^ 2 + (y - qy) ^ 2), dx = ex / el, dy = ey / el,
+    oneWay = e.oneWay, speedLimit = e.speedLimit, limit = limitOf(e) or e.speedLimit,
+    edge = e, inNode = inNode, outNode = outNode,
+  }
+end
+
+local function nearJunctionPos(nodes, x, y, radius)
+  if type(nodes) ~= 'table' then return false end
+  local r2 = (radius or SP.LAUNCH_JUNCTION_M) ^ 2
+  for _, n in pairs(nodes) do
+    if n and n.pos then
+      local k = 0
+      for _ in pairs(n.links or {}) do k = k + 1 end
+      if k >= 3 and (x - n.pos.x) ^ 2 + (y - n.pos.y) ^ 2 < r2 then return true end
+    end
+  end
+  return false
+end
+
+local function spawnConflict(id)
+  local o = getObjectByID(id)
+  if not o or (o.getActive and not o:getActive()) or isPlayerVeh(id) then return false end
+  local p = o.getPosition and o:getPosition()
+  local objs = rawget(_G, 'map') and map.objects or nil
+  if not (p and objs) then return false end
+  for oid, mo in pairs(objs) do
+    if oid ~= id and mo and mo.pos then
+      local dx, dy = p.x - mo.pos.x, p.y - mo.pos.y
+      local d2 = dx * dx + dy * dy
+      if d2 < 16 ^ 2 then return true end
+      if mo.vel then
+        local vx, vy = mo.vel.x or 0, mo.vel.y or 0
+        local sp = math.sqrt(vx * vx + vy * vy)
+        local reach = math.max(SP.SPAWN_CONFLICT_M, sp * 3.5)
+        if sp >= 12 and d2 < reach ^ 2 then
+          local ux, uy = vx / sp, vy / sp
+          local ahead = dx * ux + dy * uy
+          local side = math.abs(-dx * uy + dy * ux)
+          if ahead > 0 and ahead < reach and side < SP.LAUNCH_LANE_M then return true end
+        end
+      end
+    end
+  end
+  return false
+end
+
+local function badFastUncloak(id, o, w)
+  if w and w.lastBodyMps and w.lastBodyMps < -0.25 then return true end
+  o = o or getObjectByID(id)
+  if not (o and o.getPosition and o.getDirectionVector and o.getVelocity) then return false end
+  local p = o:getPosition()
+  local f = o:getDirectionVector()
+  local u = o:getVelocity()
+  if not (p and f and u and p.x and f.x and u.x) then return false end
+  local fl = math.sqrt(f.x * f.x + f.y * f.y + (f.z or 0) * (f.z or 0))
+  local fl2 = math.sqrt(f.x * f.x + f.y * f.y)
+  if fl < 1e-6 or fl2 < 1e-6 then return false end
+  local bodyMps = (u.x * f.x + u.y * f.y + (u.z or 0) * (f.z or 0)) / fl
+  local rd = roadAtPos(p.x, p.y, p.z)
+  local lim = rd and tonumber(rd.limit or rd.speedLimit) or 0
+  local roadDot = (rd and rd.dx and rd.dy) and (rd.dx * (f.x / fl2) + rd.dy * (f.y / fl2)) or nil
+  return SP.isBadFastCloak(bodyMps, math.sqrt((u.x or 0) ^ 2 + (u.y or 0) ^ 2), roadDot, rd and rd.oneWay, lim, false, true)
+end
+
+local function recycleBehind(id, td, now)
+  launchWait[id] = nil
+  lastTeleport[id] = now
+  local o = getObjectByID(id)
+  SP.cloakPreRoll(td, o)
+  local gt = rawget(_G, 'gameplay_traffic')
+  local tp = gt and ((gt.forceTeleport == guardedTeleport and origTeleport) or gt.forceTeleport)
+  local cam = rawget(_G, 'core_camera')
+  local cp = cam and cam.getPosition and cam.getPosition()
+  local cf = cam and cam.getForward and cam.getForward()
+  if tp then
+    if cp and cf and type(vec3) == 'function' then
+      pcall(tp, id, cp, vec3(-(cf.x or 0), -(cf.y or 0), -(cf.z or 0)), S.EARTH_TUNING.RESPAWN_M[1], S.EARTH_TUNING.RESPAWN_M[2])
+    else
+      pcall(tp, id)
+    end
+  end
+  SP.refreshBeforeCloak(id, td, o, true)
+end
+
+local function placeAheadHorizon(id, td, o, pp, pu, b, oncoming)
+  local spwn = rawget(_G, 'spawn')
+  if not (o and spwn and type(spwn.safeTeleport) == 'function' and type(quatFromDir) == 'function'
+      and type(vec3) == 'function' and pp and pu) then
+    return false
+  end
+  local m = rawget(_G, 'map') and map.getMap and map.getMap()
+  if not (m and m.nodes) then return false end
+  local sp = math.sqrt((pu.x or 0) ^ 2 + (pu.y or 0) ^ 2)
+  if sp < SP.AHEAD_MS then return false end
+  local isOnc = oncoming == true
+  local slot = (not isOnc and clock - lastPlatoonAt <= 5.0 and nextPlatoonSlot > 0 and nextPlatoonSlot <= 2)
+    and nextPlatoonSlot or 0
+  local around = carsAround(id)
+  local reach = earthCollideReach(sp)
+  local cuts = earthCuts()
+  local okR, rules = pcall(map.getRoadRules)
+  local leftHand = okR and type(rules) == 'table' and rules.rightHandDrive == true or false
+  local pose = SP.pickHorizonPose(m.nodes, pp.x, pp.y, pp.z or 0, pu.x, pu.y, b, reach, leftHand, around, slot, cuts, isOnc)
+  if not pose and slot > 0 then
+    slot = 0
+    pose = SP.pickHorizonPose(m.nodes, pp.x, pp.y, pp.z or 0, pu.x, pu.y, b, reach, leftHand, around, 0, cuts, isOnc)
+  end
+  if not pose then return false end
+  local ok = pcall(spwn.safeTeleport, o, vec3(pose.x, pose.y, pose.z),
+    quatFromDir(vec3(pose.dx, pose.dy, 0), vec3(0, 0, 1)), true, nil, false, false, true)
+  if not ok then return false end
+  if not isOnc then
+    nextPlatoonSlot = (slot + 1) % 3
+    lastPlatoonAt = clock
+  end
+  if type(td) == 'table' then
+    td.respawnCount = (tonumber(td.respawnCount) or 0) + 1
+    launchCount[id] = td.respawnCount
+  end
+  SP.refreshBeforeCloak(id, td, o, true)
+  launchWait[id] = {
+    phase = 'prep', nextAt = clock + 0.06, expires = clock + 0.2 + SP.CLOAK_MAX_S,
+    minAheadM = SP.UNCLOAK_MIN_M, exactPose = true, target = nil,
+  }
+  return true
+end
+
 function guardedTeleport(id, ...)
   if st.noPopOut and id and not invisible(id) then
     local okS, seen, d = pcall(seenByCamera, id)
@@ -297,7 +536,39 @@ function guardedTeleport(id, ...)
     end
   end
   popFirst[id] = nil
-  if origTeleport then return origTeleport(id, ...) end
+  local gt = rawget(_G, 'gameplay_traffic')
+  local td = gt and gt.getTrafficData and gt.getTrafficData()[id]
+  local obj = id and getObjectByID(id)
+  if st.on and st.horizonSpawn and id and td and obj and not modCars.ids[id] and not invisible(id)
+      and not SP.hwTrafficActive() and not SP.hwTrafficOwns(id) then
+    local pp, pu, psp = playerPoseVel()
+    if pp and pu and psp >= SP.AHEAD_MS then
+      local b = earthBlock()
+      local spwn = rawget(_G, 'spawn')
+      if spwn and type(spwn.safeTeleport) == 'function' then
+        oncomingTurn = not oncomingTurn
+        local placed = false
+        if oncomingTurn then
+          local okO, placedO = pcall(placeAheadHorizon, id, td, obj, pp, pu, b, true)
+          placed = okO and placedO or false
+        end
+        if not placed then
+          local okA, placedA = pcall(placeAheadHorizon, id, td, obj, pp, pu, b, false)
+          placed = okA and placedA or false
+        end
+        if placed then
+          if st.log then pcall(LOG.note, id, 'horizonSpawn', { oncoming = oncomingTurn or nil }) end
+          return true
+        end
+      end
+    end
+  end
+  local res = origTeleport and origTeleport(id, ...) or nil
+  if st.on and st.horizonSpawn and id and td and obj and not modCars.ids[id]
+      and not SP.hwTrafficActive() and not SP.hwTrafficOwns(id) then
+    pcall(SP.refreshTrafficState, id, td, obj, true)
+  end
+  return res
 end
 
 local function wrapTeleport(want)
@@ -404,7 +675,9 @@ local stockFirst = {}
 local stockClass, stockOrig, stockTry = nil, nil, nil
 function stockTry(self, ...)
   local r = self.respawn
-  local wouldGo = r and r.finalRadius and self.focusDist and r.finalRadius < self.focusDist
+  local sh = self.id and shieldState.shielded[self.id]
+  local finalR = (sh and sh.final) or (r and r.finalRadius)
+  local wouldGo = finalR and self.focusDist and finalR < self.focusDist
   if wouldGo and st.noPopOut and self.id and self.id ~= (be and be.getPlayerVehicleID and be:getPlayerVehicleID(0)) then
     local okS, seen, d = pcall(seenByCamera, self.id)
     if okS and seen then
@@ -515,7 +788,8 @@ local LAUNCH_PUSH_S = 0.5
 local function launchCommand(v)
   return string.format('local _d=obj:getDirectionVector(); local _v=obj:getVelocity(); local _f=_v:dot(_d); '
     .. 'if _f>=-1 and _f<%.3f and thrusters and type(thrusters.applyVelocity)=="function" then '
-    .. 'pcall(thrusters.applyVelocity,_d*%.3f,%.2f) end', math.max(0, v - 1), v, LAUNCH_PUSH_S)
+    .. 'pcall(thrusters.applyVelocity,_d*%.3f,%.2f); %s end',
+    math.max(0, v - 1), v, LAUNCH_PUSH_S, SP.DRIVE_GUARD_CMD)
 end
 
 local function nearJunction(nodes, tr)
@@ -1304,6 +1578,10 @@ local function tryLaunch(id, v, c, nodes, wf, data)
   local w = c.launch
   if v.state == 'fadeIn' or (v.state == 'active' and v.respawnActive ~= true) then
     w.since = w.since or clock
+    if not w.prepped then
+      w.prepped = true
+      send(id, SP.prepReleaseCmd())
+    end
     -- (one coming up fast behind: away at once, at its speed, not after LAUNCH_AFTER_S)
     if not w.flee and clock - w.since >= S.FLEE_AFTER_S and not modCars.ids[id] then
       local okB, bv = pcall(carBehind, data or {}, id, v.tracking, tonumber(v.speed) or 0)
@@ -2289,7 +2567,9 @@ local function ptrs()
   if ptr then return ptr end
   ptr = { on = im.BoolPtr(st.on), labels = im.BoolPtr(st.labels), lookahead = im.BoolPtr(st.lookahead),
           weather = im.BoolPtr(st.weather), earth = im.BoolPtr(st.takeOverEarth), log = im.BoolPtr(st.log),
-          earthTuning = im.BoolPtr(st.earthTuning), noPopOut = im.BoolPtr(st.noPopOut), launch = im.BoolPtr(st.launch),
+          earthTuning = im.BoolPtr(st.earthTuning), noPopOut = im.BoolPtr(st.noPopOut),
+          sightShield = im.BoolPtr(st.sightShield), horizonSpawn = im.BoolPtr(st.horizonSpawn),
+          launch = im.BoolPtr(st.launch),
           cameras = im.BoolPtr(st.cameras), cameraWarn = im.BoolPtr(st.cameraWarn), matchCars = im.BoolPtr(st.matchCars),
           lanes = im.BoolPtr(st.lanes), overtake = im.BoolPtr(st.overtake), hud = im.BoolPtr(st.hud),
           runYellow = im.BoolPtr(st.runYellow), modCars = im.BoolPtr(st.modCars), modCarsMax = im.IntPtr(st.modCarsMax),
@@ -2323,7 +2603,13 @@ local function drawWindow()
     local changed, reassign = false, false
     if im.Checkbox('On##tds_on', p.on) then
       st.on, changed = p.on[0], true
-      if not st.on then releaseAll() earthSpeeding(false) pcall(earthOvertake, false) pcall(staleRestore) end
+      if not st.on then
+        releaseAll()
+        earthSpeeding(false)
+        pcall(earthOvertake, false)
+        pcall(staleRestore)
+        pcall(SP.restoreAllShields, shieldState, trafficData())
+      end
     end
     im.Separator()
     im.Text('Share of drivers (%%):')
@@ -2374,6 +2660,13 @@ local function drawWindow()
     end
     im.TextDisabled('  fewer dead-end U-turns and pop-ins; costs a few FPS')
     if im.Checkbox('Don\'t take away cars I can see##tds_pop', p.noPopOut) then st.noPopOut, changed = p.noPopOut[0], true end
+    if im.Checkbox('Sight shield: FOV cone + 85 m bubble + 2.5 s glance grace##tds_shield', p.sightShield) then
+      st.sightShield, changed = p.sightShield[0], true
+      if not st.sightShield then pcall(SP.restoreAllShields, shieldState, trafficData()) end
+    end
+    if im.Checkbox('Far-horizon highway spawns (ahead & oncoming)##tds_horizon', p.horizonSpawn) then
+      st.horizonSpawn, changed = p.horizonSpawn[0], true
+    end
     if im.Checkbox('Invisible obstacles on the road: rebuild, keep traffic off them##tds_obst', p.obstacles) then
       st.obstacles, changed = p.obstacles[0], true
     end
@@ -2424,6 +2717,7 @@ local function drawWindow()
       if st.log and not LOG.file() then LOG.start(st) end
     end
     if st.log and LOG.file() then im.TextDisabled('  ' .. tostring(LOG.file())) end
+    if im.Button('Report bridge / road issue##tds_bridgerep') then BR.open(false) end
     im.Separator()
     local n = { calm = 0, normal = 0, reckless = 0 }
     for _, c in pairs(cars) do n[c.d.style] = (n[c.d.style] or 0) + 1 end
@@ -2775,6 +3069,249 @@ local function paused(dtSim)
 end
 M._paused = paused     -- (tests)
 
+local function horizonLaunchTarget(id, t, nodes, wf, data)
+  local o = getObjectByID(id)
+  if not (o and o.getPosition and o.getDirectionVector) then return nil end
+  local p = o:getPosition()
+  local f = o:getDirectionVector()
+  if not (p and f and p.x and f.x) then return nil end
+  local fl = math.sqrt(f.x * f.x + f.y * f.y)
+  if fl < 0.1 then return nil end
+  local fx, fy = f.x / fl, f.y / fl
+  local rd = roadAtPos(p.x, p.y, p.z)
+  if not rd then return nil end
+  local cos = rd.dx * fx + rd.dy * fy
+  if (rd.oneWay and cos or math.abs(cos)) < SP.LAUNCH_ALIGN then return nil end
+  if nearJunctionPos(nodes, p.x, p.y, SP.LAUNCH_JUNCTION_M) then return nil end
+  local lim = tonumber(rd.limit or rd.speedLimit)
+  if not lim or lim <= 0 then return nil end
+  local c = cars[id]
+  local v = c and S.launchSpeed(c.d, lim, S.cap(c.d, lim, wf)) or math.min(lim * SP.LAUNCH_SHARE, 80)
+  if not v then return nil end
+  local tr = t and t.tracking
+  if tr and tr.n1 and tr.n1 ~= '' and tr.pos then
+    local bend = bendAhead(nodes, tr.pos, tr.n1, tr.n2, S.LAUNCH_BEND_M)
+    local soft = bend and S.softLaunch(false, bend) or nil
+    if soft and soft < v then v = soft end
+    local ahead = carAhead(data or {}, id, tr, S.LAUNCH_AHEAD_M)
+    if ahead then v = math.min(v, ahead) end
+  end
+  if v < SP.LAUNCH_MIN_MS then return nil end
+  return v
+end
+
+function M.onLaunchReport(id, bodyMps, wheelMps, parkingBrake, brake)
+  local w = launchWait[id]
+  if not w or w.phase ~= 'settle' then return false end
+  w.lastBodyMps = tonumber(bodyMps)
+  local ahead = w.aheadM
+  local o = getObjectByID(id)
+  if o then
+    local ok, got = pcall(aheadMetersOf, o)
+    if ok and type(got) == 'number' then ahead = got end
+  end
+  w.aheadM = ahead
+  if not SP.uncloakReady(ahead, w.minAheadM, bodyMps, w.target, wheelMps, parkingBrake, brake) then
+    return false
+  end
+  local gt = rawget(_G, 'gameplay_traffic')
+  local data = gt and gt.getTrafficData and gt.getTrafficData() or nil
+  SP.uncloakFade(id, data and data[id], launchWait)
+  if st.log then pcall(LOG.note, id, 'horizonUncloak', { v = w.target and math.floor(w.target * 36) / 10 or nil }) end
+  return true
+end
+
+local function shieldUpdate()
+  local gt = rawget(_G, 'gameplay_traffic')
+  local data = gt and gt.getTrafficData and gt.getTrafficData() or {}
+  if not (st.on and st.sightShield) then
+    if next(shieldState.shielded) then SP.restoreAllShields(shieldState, data) end
+    return
+  end
+  if gt and gt.getState and gt.getState() ~= 'on' then return end
+  local cam = rawget(_G, 'core_camera')
+  local cp = cam and cam.getPosition and cam.getPosition() or nil
+  local cf = cam and cam.getForward and cam.getForward() or nil
+  local pv = getPlayerVehicle and getPlayerVehicle(0)
+  if not pv and be and be.getPlayerVehicleID then
+    local pid = be:getPlayerVehicleID(0)
+    if pid and pid >= 0 then pv = getObjectByID(pid) end
+  end
+  if not cp and pv and pv.getPosition then pcall(function() cp = pv:getPosition() end) end
+  if not cf and pv and pv.getVelocity then
+    pcall(function()
+      local v = pv:getVelocity()
+      local vl = v and math.sqrt((v.x or 0) ^ 2 + (v.y or 0) ^ 2) or 0
+      cf = vl > 1 and { x = v.x / vl, y = v.y / vl, z = 0 } or (pv.getDirectionVector and pv:getDirectionVector())
+    end)
+  end
+  if not (cp and cf) then return end
+  local objs = rawget(_G, 'map') and map.objects or nil
+  SP.shieldVisibleTraffic(shieldState, clock, earthBlock(), cp, cf, cameraTanHalfH(), data, getObjectByID, isPlayerVeh, objs)
+end
+
+local function spawningScan()
+  if not (st.on and (st.horizonSpawn or st.launch)) then return end
+  if SP.hwTrafficActive() then return end
+  if clock - lastSpawnScan < 0.05 then return end
+  lastSpawnScan = clock
+  local gt = rawget(_G, 'gameplay_traffic')
+  if not (gt and gt.getTrafficData) then return end
+  if gt.getState and gt.getState() ~= 'on' then return end
+  local data = gt.getTrafficData() or {}
+  for id in pairs(conflictCache) do
+    if not data[id] then conflictCache[id] = nil end
+  end
+  local okM, m = pcall(map.getMap)
+  local nodes = okM and m and m.nodes or {}
+  local wf = weatherFactor()
+  local pp, pu, psp = playerPoseVel()
+  local b = earthBlock()
+  local cuts = earthCuts()
+  for id, t in pairs(data) do
+    if type(t) == 'table' and t.isAi ~= false and not isPlayerVeh(id) and not SP.hwTrafficOwns(id) then
+      local o0 = getObjectByID(id)
+      local rc = tonumber(t.respawnCount)
+      local recycledNow = false
+      local isRespawn = rc and ((launchCount[id] and rc > launchCount[id])
+        or (not launchCount[id] and rc > 0 and t.state == 'reset'))
+      if isRespawn then
+        if launchWait[id] or t.state == 'preRoll' then
+          SP.refreshBeforeCloak(id, t, o0, true)
+        elseif st.horizonSpawn then
+          SP.refreshTrafficState(id, t, o0, true)
+        end
+        local rcAfter = tonumber(t.respawnCount) or rc
+        launchCount[id] = rcAfter
+        conflictCache[id] = nil
+        if st.horizonSpawn and SP.cachedConflict(conflictCache, id, clock, SP.CONFLICT_CACHE_S, spawnConflict) then
+          conflictCache[id] = nil
+          recycleBehind(id, t, clock)
+          recycledNow = true
+        end
+      elseif t.state == 'reset' and st.horizonSpawn then
+        SP.refreshTrafficState(id, t, o0, false)
+        launchCount[id] = tonumber(t.respawnCount) or rc
+      else
+        launchCount[id] = tonumber(t.respawnCount) or rc
+      end
+      local w = launchWait[id]
+      local o = w and getObjectByID(id) or nil
+      if w and o then
+        orphanPreRoll[id] = nil
+        local ahead = nil
+        local okA, got = pcall(aheadMetersOf, o)
+        if okA and type(got) == 'number' then ahead = got end
+        w.aheadM = ahead
+        local conflict = SP.cachedConflict(conflictCache, id, clock, SP.CONFLICT_CACHE_S, spawnConflict)
+        if (w.minAheadM and ahead and ahead < SP.UNCLOAK_MIN_M) or conflict then
+          if conflict then conflictCache[id] = nil end
+          recycleBehind(id, t, clock)
+        elseif w.phase == 'prep' and clock >= (w.nextAt or 0) then
+          SP.cloakPreRoll(t, o)
+          send(id, SP.prepReleaseCmd())
+          w.phase, w.nextAt = 'impulse', clock + 0.06
+        elseif w.phase == 'impulse' and clock >= (w.nextAt or 0) then
+          local v = horizonLaunchTarget(id, t, nodes, wf, data)
+          if not v then
+            if w.minAheadM or badFastUncloak(id, o, w) then
+              recycleBehind(id, t, clock)
+            else
+              SP.uncloakFade(id, t, launchWait)
+            end
+          else
+            w.target = v
+            w.phase = 'settle'
+            w.expires = clock + SP.CLOAK_MAX_S
+            send(id, launchCommand(v))
+          end
+        elseif w.phase == 'settle' and clock >= (w.expires or 0) then
+          if w.minAheadM or badFastUncloak(id, o, w) then
+            recycleBehind(id, t, clock)
+          else
+            SP.uncloakFade(id, t, launchWait)
+          end
+        elseif w.phase == 'settle' then
+          send(id, SP.probeSettleCmd(id))
+        elseif clock >= (w.expires or math.huge) then
+          if w.minAheadM or badFastUncloak(id, o, w) then
+            recycleBehind(id, t, clock)
+          else
+            SP.uncloakFade(id, t, launchWait)
+          end
+        end
+      elseif not recycledNow and t.state == 'preRoll' then
+        -- Automatic orphan-cloak uncloak recovery so no preRoll car stays permanently invisible.
+        orphanPreRoll[id] = orphanPreRoll[id] or clock
+        if clock - orphanPreRoll[id] >= SP.CLOAK_MAX_S + SP.ORPHAN_GRACE_S then
+          orphanPreRoll[id] = nil
+          if badFastUncloak(id, getObjectByID(id), nil) then
+            recycleBehind(id, t, clock)
+          else
+            SP.uncloakFade(id, t, launchWait)
+          end
+          if st.log then pcall(LOG.note, id, 'orphanUncloak', {}) end
+        end
+      else
+        orphanPreRoll[id] = nil
+      end
+      -- Immediate recycle of cloaked vehicles reversing or turning across fast roads.
+      local cloaked = launchWait[id] ~= nil or (tonumber(t.alpha) or 1) < 0.25 or t.state == 'preRoll'
+      if not recycledNow and cloaked and o0 and (not o0.getActive or o0:getActive())
+          and o0.getPosition and o0.getDirectionVector and o0.getVelocity then
+        local p, f, u = o0:getPosition(), o0:getDirectionVector(), o0:getVelocity()
+        if p and f and u then
+          local fl = math.sqrt((f.x or 0) ^ 2 + (f.y or 0) ^ 2)
+          local sp = math.sqrt((u.x or 0) ^ 2 + (u.y or 0) ^ 2)
+          local rd = roadAtPos(p.x, p.y, p.z)
+          local lim = rd and tonumber(rd.limit or rd.speedLimit) or 0
+          local fwd = fl > 1e-6 and ((u.x * f.x + u.y * f.y) / fl) or 0
+          local roadDot = (rd and rd.dx and rd.dy and fl > 1e-6) and (rd.dx * (f.x / fl) + rd.dy * (f.y / fl)) or nil
+          if SP.isBadFastCloak(fwd, sp, roadDot, rd and rd.oneWay, lim, nearJunctionPos(nodes, p.x, p.y, SP.HIGHWAY_JUNC_M), false) then
+            recycleBehind(id, t, clock)
+            if st.log then pcall(LOG.note, id, 'badFastCloak', { kmh = math.floor(sp * 3.6) }) end
+          end
+        end
+      end
+      -- Connected forward runway guard before dead-end cut recycling (when BeamNG.Earth cuts are present).
+      if not recycledNow and st.sightShield and cuts and #cuts > 0 and o0 and (not o0.getActive or o0:getActive())
+          and o0.getPosition and o0.getVelocity and (clock - (lastTeleport[id] or -math.huge)) >= 8.0 then
+        local p, u = o0:getPosition(), o0:getVelocity()
+        if p and u then
+          local sp = math.sqrt((u.x or 0) ^ 2 + (u.y or 0) ^ 2)
+          local dir = sp > 1 and { x = u.x / sp, y = u.y / sp } or (o0.getDirectionVector and o0:getDirectionVector())
+          if dir then
+            local rd = roadAtPos(p.x, p.y, p.z)
+            local alongOut = rd and ((rd.dx * dir.x + rd.dy * dir.y) >= 0)
+            local fastHaloM = st.earthTuning and S.EARTH_TUNING.FAST_HALO_M or 0
+            if SP.shouldRecycleCut(nodes, cuts, b, p, dir, sp, pp, pu, rd and rd.limit or 0, rd and rd.edge, alongOut, false, 0, fastHaloM) then
+              if psp >= SP.AHEAD_MS and gt.forceTeleport then
+                pcall(gt.forceTeleport, id)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  for wid in pairs(launchCount) do
+    if data[wid] == nil then launchCount[wid], launchWait[wid], orphanPreRoll[wid], lastTeleport[wid] = nil, nil, nil, nil end
+  end
+  for wid in pairs(orphanPreRoll) do
+    if data[wid] == nil then orphanPreRoll[wid] = nil end
+  end
+end
+
+M._spawning = SP
+M._bridgereport = BR
+M._shieldState = function() return shieldState end
+M._launchWait = function() return launchWait end
+M._orphanPreRoll = function() return orphanPreRoll end
+M._shieldUpdate = shieldUpdate
+M._spawningScan = spawningScan
+function M.onReportBridgeHotkey() return BR.open(true) end
+function M.onBridgeReportResult(id, ok, msg) return BR.onResult(id, ok, msg, clock) end
+
 function M.onUpdate(dtReal, dtSim)
   local still = paused(dtSim)
   if not still then
@@ -2793,6 +3330,8 @@ function M.onUpdate(dtReal, dtSim)
     local ok, err = pcall(drawWindow)
     if not ok then log('E', 'trafficDriverStyles', 'window: ' .. tostring(err)) win[0] = false end
   end
+  pcall(BR.update, clock)
+  if BR.isOpen() then pcall(BR.draw, im, clock) end
   if st.log and still then
     LOG.ON = true                       -- (nothing logged while paused: the cars stand)
   elseif st.log then
@@ -2818,7 +3357,9 @@ function M.onUpdate(dtReal, dtSim)
                                     ahead = hud.cam and math.floor(hud.cam) or nil, sign = hud.num })
   end
   pcall(earthTune, st.earthTuning)      -- (works with the styles off too)
-  pcall(wrapTeleport, st.noPopOut)
+  local spwn = rawget(_G, 'spawn')
+  local wantTeleportWrap = st.noPopOut or (st.on and st.horizonSpawn and spwn and type(spwn.safeTeleport) == 'function')
+  pcall(wrapTeleport, wantTeleportWrap)
   pcall(wrapStock, st.noPopOut)
   pcall(wrapPool, st.noPopOut)
   pcall(wrapSpawnLane, st.on and st.lanes)
@@ -2834,9 +3375,14 @@ function M.onUpdate(dtReal, dtSim)
     end
   end
   if not st.on or still then
+    if not st.on and next(shieldState.shielded) then pcall(SP.restoreAllShields, shieldState, trafficData()) end
     if st.on and st.labels then pcall(drawLabels) end
     return
   end
+  local okSh, errSh = pcall(shieldUpdate)
+  if not okSh then log('E', 'trafficDriverStyles', 'sight shield: ' .. tostring(errSh)) end
+  local okSp, errSp = pcall(spawningScan)
+  if not okSp then log('E', 'trafficDriverStyles', 'spawning: ' .. tostring(errSp)) end
   if st.launch then
     local okF, errF = pcall(fleeScan)
     if not okF then log('E', 'trafficDriverStyles', 'flee: ' .. tostring(errF)) end
@@ -2852,10 +3398,15 @@ end
 
 function M.onTrafficStopped()
   pcall(removeModCars, 'traffic off')
-  cars = {}
+  pcall(SP.restoreAllShields, shieldState, trafficData())
+  cars, launchWait, launchCount, orphanPreRoll, conflictCache, lastTeleport = {}, {}, {}, {}, {}, {}
   pcall(wrapStock, false)     -- (the traffic's vehicles go: wrapped again on the next start)
 end
-function M.onClientEndMission() cars = {} modCars.ids, modCars.spawning, modCars.nextAt = {}, nil, nil end
+function M.onClientEndMission()
+  pcall(SP.restoreAllShields, shieldState, trafficData())
+  cars, launchWait, launchCount, orphanPreRoll, conflictCache, lastTeleport = {}, {}, {}, {}, {}, {}
+  modCars.ids, modCars.spawning, modCars.nextAt = {}, nil, nil
+end
 
 -- the logger's hooks
 function M.onNavgraphReloaded()
@@ -2896,6 +3447,7 @@ end
 
 function M.onExtensionUnloaded()
   pcall(removeModCars, 'unloaded')
+  pcall(SP.restoreAllShields, shieldState, trafficData())
   releaseAll()
   earthSpeeding(false)
   pcall(earthOvertake, false)

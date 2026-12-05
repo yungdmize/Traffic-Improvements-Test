@@ -1,6 +1,7 @@
 {
   "displayName": "Keyboard",
   "bindings":[
-    {"control":"o", "action":"trafficDriverStyles_window"}
+    {"control":"o", "action":"trafficDriverStyles_window"},
+    {"control":"ctrl alt b", "action":"trafficDriverStyles_reportBridge"}
   ]
 }

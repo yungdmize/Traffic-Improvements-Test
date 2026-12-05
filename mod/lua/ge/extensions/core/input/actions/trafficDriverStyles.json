@@ -6,5 +6,13 @@
 "onDown": "if trafficDriverStyles then trafficDriverStyles.toggleWindow() end",
 "title": "Traffic driver styles: open the window",
 "desc": "Shares of calm, normal and reckless traffic drivers, labels over the cars (O)."
+},
+"trafficDriverStyles_reportBridge": {
+"cat": "gameplay",
+"order": 91,
+"ctx": "tlua",
+"onDown": "if trafficDriverStyles then trafficDriverStyles.onReportBridgeHotkey() end",
+"title": "Traffic driver styles: report bridge / road issue",
+"desc": "Open the BeamNG.Earth bridge, rail, tunnel or road spot reporter (Ctrl+Alt+B; yields when hwTraffic is active)."
 }
 }

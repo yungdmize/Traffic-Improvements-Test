@@ -12,14 +12,14 @@ end
 H.urlencode = urlencode
 
 -- Pure: the request's bytes.
-function H.requestBytes(method, host, path, body, ua)
+function H.requestBytes(method, host, path, body, ua, contentType)
   body = body or ''
   return table.concat({
     string.format('%s %s HTTP/1.0', method, path),
     'Host: ' .. host,
     'User-Agent: ' .. (ua or 'TrafficDriverStyles/1.0 (BeamNG mod)'),
     'Accept: */*',
-    'Content-Type: application/x-www-form-urlencoded',
+    'Content-Type: ' .. (contentType or 'application/x-www-form-urlencoded'),
     'Content-Length: ' .. #body,
     'Connection: close',
     '', body }, '\r\n')
@@ -50,7 +50,7 @@ function H.parse(raw)
 end
 
 -- Starts a request. socketLib: LuaSocket (require('socket')); clock: the current time (s). -> handle | nil, why
-function H.start(socketLib, host, port, method, path, body, clock)
+function H.start(socketLib, host, port, method, path, body, clock, contentType, ua)
   if not (socketLib and socketLib.tcp) then return nil, 'no LuaSocket' end
   local s = socketLib.tcp()
   if not s then return nil, 'no TCP socket' end
@@ -60,7 +60,7 @@ function H.start(socketLib, host, port, method, path, body, clock)
     pcall(s.close, s)
     return nil, 'connect: ' .. tostring(err)
   end
-  return { sock = s, lib = socketLib, out = H.requestBytes(method, host, path, body), sent = 0, parts = {}, bytes = 0,
+  return { sock = s, lib = socketLib, out = H.requestBytes(method, host, path, body, ua, contentType), sent = 0, parts = {}, bytes = 0,
            started = clock or 0, state = 'connecting' }
 end
 
