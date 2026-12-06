@@ -484,13 +484,20 @@ end
 -- it was 3 s, and cars moved out in front of the player coming up at 200 km/h: the user, 2026-11-29 17:35 "they should
 -- look at the lane they move into and not ram me or other traffic")
 L.CLEAR_LOOK_S = 5
-function L.laneClear(f, others, i, myV, back, ahead)
+-- (crawl: the car is crawling round a stopped one, L.stoppedAhead: one ahead in that lane already pulling away, faster
+-- by CRAWL_AWAY_MS, needs only CRAWL_AHEAD_M; after BeamNG-Earth-Traffic-and-AutoDrive-Fixes overtake.lua laneClear,
+-- CodeWMLandfill, MIT)
+L.CRAWL_AWAY_MS = 4
+L.CRAWL_AHEAD_M = 18
+function L.laneClear(f, others, i, myV, back, ahead, crawl)
   local c = L.center(f, i)
   for _, o in ipairs(others) do
     if o.parked then goto continue end   -- (parked: only the oncoming-lane checks count them)
     if math.abs(o.lat - c) < f.w * 0.5 + L.LANE_TOL_M then
       local room = (back or L.CLEAR_BACK_M) + math.max(0, (o.v or 0) - (myV or 0)) * L.CLEAR_LOOK_S
-      if o.ahead > -room and o.ahead < (ahead or L.CLEAR_AHEAD_M) then return false end
+      local front = ahead or L.CLEAR_AHEAD_M
+      if crawl and o.ahead > 0 and (o.v or 0) > (myV or 0) + L.CRAWL_AWAY_MS then front = math.min(front, L.CRAWL_AHEAD_M) end
+      if o.ahead > -room and o.ahead < front then return false end
     end
     ::continue::
   end
@@ -514,6 +521,29 @@ function L.moveThreat(f, others, i, myV)
     ::continue::
   end
   return nil
+end
+
+-- A stopped car ahead (a wreck, a broken-down or stalled one) is gone round at any speed, the car crawling or standing
+-- behind it too: the lane-move speed floor (MIN_MS) kept a Mercedes queued behind a Renault that slowed from 14 km/h to
+-- a stop (in game 2026-12-05). The one ahead counts as stopped under WRECK_MS with no car within WRECK_QUEUE_M in front
+-- of it in its lane (else it is a queue, waiting like the rest); held WRECK_HELD_S behind it, the car moves out, by the
+-- same checks as a pass (a straight road, no junction within JUNCTION_M: not round a queue at a light, the side lane
+-- clear). After BeamNG-Earth-Traffic-and-AutoDrive-Fixes overtake.lua (WRECK_SPEED_MS, WRECK_HELD_S; CodeWMLandfill,
+-- MIT).
+L.WRECK_MS = 3.0
+L.WRECK_QUEUE_M = 15
+L.WRECK_HELD_S = 1.5
+-- Pure: is lead (in lane i, from leadIn) a stopped car, not the head of a queue? -> bool
+function L.stoppedAhead(f, others, i, lead)
+  if type(lead) ~= 'table' or (tonumber(lead.v) or 99) >= L.WRECK_MS then return false end
+  local c, front = L.center(f, i), (lead.ahead or 0) + (lead.len or 5)
+  for _, o in ipairs(others) do
+    if o ~= lead and not o.parked and math.abs(o.lat - c) < f.w * 0.5 + L.LANE_TOL_M
+        and o.ahead > (lead.ahead or 0) and o.ahead <= front + L.WRECK_QUEUE_M then
+      return false
+    end
+  end
+  return true
 end
 
 -- Pure: the nearest vehicle ahead in lane i within m. -> other, gap | nil

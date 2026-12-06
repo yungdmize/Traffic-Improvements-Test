@@ -234,5 +234,22 @@ do
 end
 check('pass back room: reckless cuts in closer', L.passBack('reckless') == 12 and L.passBack('normal') == L.PASS_CLEAR_BACK_M)
 
+-- a stopped car ahead (not a queue), and crawling round it
+local fs = L.frame('++', -1.75, 3.5)
+local stopped = { id = 7, ahead = 20, lat = -1.75, v = 0.5, len = 4.5 }
+check('stopped: a car standing alone ahead', L.stoppedAhead(fs, { stopped }, 1, stopped) == true)
+check('stopped: not one still rolling (WRECK_MS)', L.stoppedAhead(fs, { { ahead = 20, lat = -1.75, v = 4 } }, 1, { ahead = 20, lat = -1.75, v = 4 }) == false)
+local queue = { stopped, { id = 8, ahead = 33, lat = -1.7, v = 0 } }
+check('stopped: the tail of a queue is not (one 8.5 m in front of it)', L.stoppedAhead(fs, queue, 1, stopped) == false)
+check('stopped: one far in front of it does not make a queue', L.stoppedAhead(fs, { stopped, { ahead = 60, lat = -1.75, v = 0 } }, 1, stopped) == true)
+check('stopped: one in the other lane does not either', L.stoppedAhead(fs, { stopped, { ahead = 28, lat = 1.75, v = 0 } }, 1, stopped) == true)
+check('stopped: parked cars do not', L.stoppedAhead(fs, { stopped, { ahead = 28, lat = -1.75, v = 0, parked = true } }, 1, stopped) == true)
+check('stopped: no lead, no', L.stoppedAhead(fs, {}, 1, nil) == false)
+local away = { { ahead = 25, lat = 1.75, v = 9 } }
+check('crawl: one pulling away 25 m up the next lane blocks a normal move', L.laneClear(fs, away, 2, 2, 20, 50) == false)
+check('crawl: ... but not a crawl round a stopped car (CRAWL_AHEAD_M)', L.laneClear(fs, away, 2, 2, 20, 50, true) == true)
+check('crawl: one 10 m up is still in the way', L.laneClear(fs, { { ahead = 10, lat = 1.75, v = 9 } }, 2, 2, 20, 50, true) == false)
+check('crawl: one standing up there still blocks', L.laneClear(fs, { { ahead = 25, lat = 1.75, v = 3 } }, 2, 2, 20, 50, true) == false)
+
 print(string.format('%d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

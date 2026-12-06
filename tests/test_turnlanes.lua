@@ -1,0 +1,194 @@
+-- The in-car turn lanes (lua/vehicle/extensions/trafficDriverStyles/turnLanes.lua) with the car's Lua mocked.
+-- Run from mod/: LUA_PATH="lua/vehicle/extensions/?.lua;;" lua5.3 ../tests/test_turnlanes.lua
+local pass, fail = 0, 0
+local function check(name, ok, extra)
+  if ok then pass = pass + 1 else fail = fail + 1 print('FAIL ' .. name .. (extra ~= nil and (' ' .. tostring(extra)) or '')) end
+end
+local V = {}
+V.__index = V
+local function P(x, y) return setmetatable({ x = x, y = y, z = 0 }, V) end
+function V:setAddScaled(a, n, s) self.x, self.y, self.z = a.x + n.x * s, a.y + n.y * s, a.z + n.z * s end
+
+-- a road north (y up) with junctions: J1 at y 100 (on north: straight), J2 at y 200 (turn east: right), J3 at y 300
+local positions = { s = P(0, 0), a = P(0, 50), j1 = P(0, 100), b = P(0, 150), j2 = P(0, 200), e = P(60, 200), w = P(-60, 200),
+  j1e = P(40, 100), j1w = P(-40, 100), n = P(0, 260), seam = P(0.05, 200.02), e2 = P(120, 200), c = P(0, 180) }
+local graph = { s = { a = 1 }, a = { s = 1, j1 = 1 }, j1 = { a = 1, b = 1, j1e = 1, j1w = 1 }, b = { j1 = 1, j2 = 1 },
+  j2 = { b = 1, e = 1, w = 1, n = 1 }, e = { j2 = 1, e2 = 1 }, w = { j2 = 1 }, n = { j2 = 1 }, e2 = { e = 1 } }
+
+local TL = require('trafficDriverStyles/turnLanes')
+
+-- turnAhead
+check('right turn at J2, 100 m from b', TL.turnAhead({ 's', 'a', 'j1', 'b', 'j2', 'e' }, 4, positions, graph, 100) == 1)
+check('left turn at J2', TL.turnAhead({ 's', 'a', 'j1', 'b', 'j2', 'w' }, 4, positions, graph, 100) == -1)
+check('straight on through J2: none', TL.turnAhead({ 's', 'a', 'j1', 'b', 'j2', 'n' }, 4, positions, graph, 100) == nil)
+check('straight through J1, the turn at J2 further on: found', TL.turnAhead({ 's', 'a', 'j1', 'b', 'j2', 'e' }, 2, positions, graph, 160) == 1)
+check('the turn past the look-ahead: none', TL.turnAhead({ 's', 'a', 'j1', 'b', 'j2', 'e' }, 1, positions, graph, 100) == nil)
+check('a bend at a plain node (no junction): none', TL.turnAhead({ 'j2', 'e', 'e2' }, 2, positions, graph, 100) == nil)
+local g2 = {}
+for k, v in pairs(graph) do g2[k] = v end
+g2.j2 = { b = 1, seam = 1, w = 1, n = 1 } g2.seam = { j2 = 1, e = 1 } g2.e = { seam = 1, e2 = 1 }
+check('a seam just past the junction: the turn still seen', TL.turnAhead({ 'b', 'j2', 'seam', 'e' }, 1, positions, g2, 100) == 1)
+
+-- the junction node itself (junctionLane): a right turn off a 4-lane one-way road (b -> j2, radius 6: lanes 3 m) into a
+-- narrow road east; the AI's node along the mean normal (0.707, -0.707), 3 m out (2.1 m across the road in)
+local jg = { b = { j2 = { lanes = '++++', inNode = 'b' } }, j2 = { b = 1, e = { lanes = '-+', inNode = 'j2' }, w = { lanes = '-+', inNode = 'j2' }, n = 1 },
+  e = { j2 = 1 }, w = { j2 = 1 }, n = { j2 = 1 } }
+local jr = { b = 6, j2 = 6 }
+local function jnode(nx, ny, lat) local k = math.sqrt(nx * nx + ny * ny) return { posOrig = P(0, 200), pos = P(0, 200), normal = P(nx / k, ny / k), lateralXnorm = lat, halfWidth = 8.49 } end
+local nd = jnode(1, -1, 3)
+local jt = TL.junctionLane(nd, { 'b', 'j2', 'e' }, 2, positions, jg, jr)
+check('junction, right turn: the turn point kept by the right lane', jt == 1 and math.abs(nd.lateralXnorm - 5.30) < 0.02
+  and math.abs(nd.pos.x - 3.75) < 0.02 and math.abs(nd.pos.y - 196.25) < 0.02, nd.lateralXnorm)
+check('junction: its lane limits round it', math.abs(nd.laneLimLeft - 3.80) < 0.02 and math.abs(nd.laneLimRight - 6.80) < 0.02, nd.laneLimLeft)
+nd = jnode(1, 1, -1)
+check('junction, left turn: kept by the left lane', TL.junctionLane(nd, { 'b', 'j2', 'w' }, 2, positions, jg, jr) == -1
+  and math.abs(nd.lateralXnorm + 5.30) < 0.02, nd.lateralXnorm)
+nd = jnode(1, -1, 6)
+check('junction: already by the right lane, left be', TL.junctionLane(nd, { 'b', 'j2', 'e' }, 2, positions, jg, jr) == nil and nd.lateralXnorm == 6)
+nd = jnode(1, 0, -2)
+check('junction, straight on: left be', TL.junctionLane(nd, { 'b', 'j2', 'n' }, 2, positions, jg, jr) == nil and nd.lateralXnorm == -2)
+local jg1 = { b = { j2 = { lanes = '-+', inNode = 'b' } }, j2 = jg.j2, e = jg.e, w = jg.w, n = jg.n }
+nd = jnode(1, -1, -3)
+check('junction off a road of one lane its way: left be', TL.junctionLane(nd, { 'b', 'j2', 'e' }, 2, positions, jg1, jr) == nil and nd.lateralXnorm == -3)
+nd = jnode(1, -1, 3)
+check('junction, the road width unknown: left be', TL.junctionLane(nd, { 'b', 'j2', 'e' }, 2, positions, jg, {}) == nil)
+
+-- pickLane ('+' our way; 1 = leftmost)
+check('right turn, "--++": lane 4', TL.pickLane('--++', 1) == 4)
+check('left turn, "--++": lane 3', TL.pickLane('--++', -1) == 3)
+check('right turn, "+++": lane 3; left: lane 1', TL.pickLane('+++', 1) == 3 and TL.pickLane('+++', -1) == 1)
+check('one lane our way: nothing to pick', TL.pickLane('-+', 1) == nil)
+check('no turn: nothing', TL.pickLane('+++', nil) == nil)
+
+-- the lanes as the AI flips them (ai.lua getEdgeLaneConfig)
+local lg = { a = { b = { lanes = '++-', inNode = 'b' } } }
+check('lanes kept the other way round: flipped', TL._lanesInto(lg, 'a', 'b') == '+--')
+lg.a.b.inNode = 'a'
+check('lanes kept our way: as they are', TL._lanesInto(lg, 'a', 'b') == '++-')
+
+-- apply: the plan after an AI frame. A road s - a - b - c - J2 with three lanes north ('+++', kept from the south end),
+-- J2 a junction; the car at s.
+local function edge(x, y, lanes) return { lanes = lanes or '+++', inNode = x, outNode = y } end
+local function road(lanesAB)
+  local g = {}
+  local function link(x, y, l) g[x] = g[x] or {} g[y] = g[y] or {} local e = edge(x, y, l) g[x][y], g[y][x] = e, e end
+  link('s', 'a') link('a', 'b', lanesAB) link('b', 'c') link('c', 'j2') link('j2', 'e') link('j2', 'w') link('j2', 'n')
+  return g
+end
+local car = { pos = P(0, 0), vel = P(0, 0) }
+obj = { getPosition = function() return car.pos end, getVelocity = function() return car.vel end }
+objectId = 1
+local objects = {}
+mapmgr = { getObjects = function() return objects end }
+local currentRoute
+local bindContext
+local function bindAiDebugContext() return currentRoute end
+package.loaded.aiDebugDraw = { setContextBinder = function(fn) bindContext = fn end }
+package.loaded.aiDebugDraw.setContextBinder(bindAiDebugContext)
+ai = { mode = 'traffic' }
+-- plan nodes in the leftmost lane (half width 6: lanes 4 m, lane 1 centre at -4); east is +x (the AI's normal, right)
+local function node(idx, id)
+  local p = positions[id]
+  local nd = { pathidx = idx, posOrig = P(p.x, p.y), normal = P(1, 0), halfWidth = 6, laneLimLeft = -6, laneLimRight = -2,
+    lateralXnorm = -4, pos = P(p.x - 4, p.y), nextNodeInPath = 'x', rangeLeft = 0, rangeRight = 1, rangeLaneCount = 3,
+    rangeBestLane = 0 }
+  return nd
+end
+local function plan(path)
+  local pl = { node(1, path[1]) }
+  for i = 2, #path do pl[i] = node(i, path[i]) end
+  pl[#pl].nextNodeInPath = nil
+  pl.planCount = #pl
+  currentRoute = { path = path, plan = pl }
+  return pl
+end
+mapmgr.mapData = { positions = positions, graph = road() }
+
+local pl = plan({ 's', 'a', 'b', 'c', 'j2', 'e' })
+TL.apply()
+check('a right turn ahead: node a (50 m off) in the rightmost lane', pl[2].lateralXnorm == 4 and pl[2].laneLimLeft == 2
+  and pl[2].laneLimRight == 6 and pl[2].pos.x == 4 and pl[2].pos.y == 50, pl[2].lateralXnorm)
+check('b and c too', pl[3].lateralXnorm == 4 and pl[4].lateralXnorm == 4)
+check('its lane within the range set too (0 = leftmost)', pl[2].rangeBestLane == 2, pl[2].rangeBestLane)
+check('the junction node itself left to the AI', pl[5].lateralXnorm == -4)
+check('the car\'s own node left alone', pl[1].lateralXnorm == -4)
+-- a node the AI put in between c and the junction (no next path node; its pathidx the junction's): moved too
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'e' })
+local mid = node(5, 'j2')
+mid.posOrig, mid.pos, mid.nextNodeInPath = P(0, 190), P(-4, 190), nil
+table.insert(pl, 5, mid)
+pl.planCount = #pl
+TL.apply()
+check('a node between c and the junction: moved', mid.lateralXnorm == 4, mid.lateralXnorm)
+check('the junction node itself still left to the AI', pl[6].lateralXnorm == -4)
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'e' })
+TL.apply()
+-- looked at once only
+pl[2].lateralXnorm = -4
+TL.apply()
+check('a node looked at once only', pl[2].lateralXnorm == -4)
+
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'w' })
+TL.apply()
+check('a left turn ahead: the leftmost lane (already there: left be)', pl[2].lateralXnorm == -4 and pl[3].lateralXnorm == -4)
+for i = 2, 4 do pl[i].tdsKey = nil pl[i].lateralXnorm = 4 end
+pl[2].posOrig.x = 0.01         -- (a new key)
+TL.apply()
+check('a left turn ahead from the right lane: leftmost', pl[2].lateralXnorm == -4, pl[2].lateralXnorm)
+
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'n' })
+TL.apply()
+check('straight on: the stock lane', pl[2].lateralXnorm == -4 and pl[3].lateralXnorm == -4)
+
+-- too near the car: left alone (no swerve)
+car.pos = P(0, 40)
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'e' })
+TL.apply()
+check('a node 10 m ahead: left alone', pl[2].lateralXnorm == -4 and pl[3].lateralXnorm == 4)
+-- at 20 m/s: 50 m at least
+car.pos, car.vel = P(0, 10), P(0, 20)
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'e' })
+TL.apply()
+check('at 20 m/s a node 40 m ahead: left alone', pl[2].lateralXnorm == -4 and pl[3].lateralXnorm == 4)
+car.pos, car.vel = P(0, 0), P(0, 0)
+
+-- the rightmost lane taken near node a (a car 5 m behind it, in that lane): a left be, looked at again next frame
+objects = { [1] = { pos = P(-4, 0), active = true }, [7] = { pos = P(4, 45), active = true } }
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'e' })
+TL.apply()
+check('the lane taken near a node: left be', pl[2].lateralXnorm == -4 and pl[3].lateralXnorm == 4, pl[2].lateralXnorm)
+check('our own car not counted', pl[3].lateralXnorm == 4)
+objects[7].pos = P(4, 20)        -- (gone on past: 30 m behind node a)
+TL.apply()
+check('the lane free again: moved on the next frame', pl[2].lateralXnorm == 4, pl[2].lateralXnorm)
+objects[7].pos = P(-4, 50)       -- (a car in our own lane does not matter)
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'e' })
+TL.apply()
+check('a car in another lane: not in the way', pl[2].lateralXnorm == 4)
+objects = {}
+
+-- the lanes change at a node (in '+++', out '++++'): left to the AI
+mapmgr.mapData.graph = road('++++')
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'e' })
+TL.apply()
+check('lanes in and out differ: left to the AI', pl[2].lateralXnorm == -4 and pl[3].lateralXnorm == -4 and pl[4].lateralXnorm == 4)
+-- one lane our way
+mapmgr.mapData.graph = road()
+for _, x in pairs(mapmgr.mapData.graph) do for _, e in pairs(x) do e.lanes = '-+' end end
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'e' })
+TL.apply()
+check('one lane our way: left alone', pl[2].lateralXnorm == -4)
+-- not traffic
+mapmgr.mapData.graph = road()
+ai.mode = 'chase'
+pl = plan({ 's', 'a', 'b', 'c', 'j2', 'e' })
+TL.apply()
+check('another AI mode: left alone', pl[2].lateralXnorm == -4)
+ai.mode = 'traffic'
+-- no route yet
+currentRoute = nil
+check('no route: nothing', pcall(TL.apply))
+check('changes counted', (TL.changed or 0) >= 4, TL.changed)
+
+print(pass .. ' passed, ' .. fail .. ' failed')
+if fail > 0 then os.exit(1) end

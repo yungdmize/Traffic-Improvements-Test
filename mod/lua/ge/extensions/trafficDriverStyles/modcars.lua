@@ -19,7 +19,9 @@ MC.UP_M = 150
 -- with 190-330 damage and stopped dead within 3 s, standing in the lane until respawned again (an Audi A7, three times
 -- in 50 s; the player and two more cars ran into it: in game 2026-11-29 17:20). In a mod car's vehicle Lua the module
 -- is stood in for by one doing nothing: Earth's command finds it and loads no other (the push along stays).
-MC.NO_SPIN = 'beamngEarth_spawnMotion = { applyRollingSpeed = function() return "skipped: mod car" end }'
+-- (the module there before kept in _tdsSpawnMotion0, false: none, for MC.UNPATCH)
+MC.NO_SPIN = 'if _tdsSpawnMotion0 == nil then _tdsSpawnMotion0 = beamngEarth_spawnMotion or false end '
+  .. 'beamngEarth_spawnMotion = { applyRollingSpeed = function() return "skipped: mod car" end }'
 -- ... and that was not all of it: with the spin gone a Soarer still came out of every respawn launch with 90-250 damage
 -- and stood braking for up to 45 s (17:31), while its first spawn, not launched, drove off whole. Earth's launch calls
 -- thrusters.applyVelocity(v) with no time: the body's cluster without the wheels (thrusters.lua) is brought to speed
@@ -33,6 +35,11 @@ MC.PUSH_S = 0.5
 -- (The stock traffic cars get the soft push without the cap: SOFT_LAUNCH, as the game's own respawn speed.)
 MC.PUSH_MAX_MS = 14
 -- (... and either one is capped by _tdsPushCap too, while it is set: the car ahead in its lane, S.pushCap; 0: no push)
+-- ... and after the push the car goes straight into the gear for its speed (lua/vehicle/extensions/trafficDriverStyles/
+-- launchGear.lua: left in first, an engine far past its revs braked the driven wheels; the arcade shifting goes up one
+-- gear at a time, and only off the brakes). Loaded here, with the wrapper that starts it.
+MC.GEAR_LOAD = '\nif not trafficDriverStyles_launchGear and extensions and extensions.load then '
+  .. 'pcall(extensions.load, "trafficDriverStyles_launchGear") end'
 local function softPush(cap)
   return MC.NO_SPIN .. '\nif thrusters and type(thrusters.applyVelocity) == "function" and not _tdsSoftPush2 then '
     .. '_tdsSoftPush2 = _tdsSoftPush or thrusters.applyVelocity; thrusters.applyVelocity = function(vel, dt, node) '
@@ -40,15 +47,26 @@ local function softPush(cap)
     .. 'local _m = ' .. (cap or 1e9) .. ' if type(_tdsPushCap) == "number" and _tdsPushCap < _m then _m = _tdsPushCap end '
     .. 'if _m < 1e9 then local _ok, _l = pcall(function() return vel:length() end) '
     .. 'if _ok and _l and _l > _m then if _m <= 0 then return end vel = vel * (_m / _l) end end '
-    .. 'return _tdsSoftPush2(vel, dt, node) end end'
+    .. 'local _r = _tdsSoftPush2(vel, dt, node) '
+    .. 'if trafficDriverStyles_launchGear then pcall(trafficDriverStyles_launchGear.arm, dt) end return _r end end'
+    .. MC.GEAR_LOAD
 end
 MC.NO_LAUNCH = softPush(MC.PUSH_MAX_MS)       -- a mod car
 MC.SOFT_LAUNCH = softPush(nil)                -- a stock traffic car
+-- Both taken out again (the car given back to the game or over to hwTraffic, the styles switched off or unloaded):
+-- thrusters.applyVelocity and beamngEarth_spawnMotion as they were before, no push cap left, the gear helper
+-- (launchGear.lua) unloaded.
+MC.UNPATCH = 'if _tdsSoftPush2 and thrusters then thrusters.applyVelocity = _tdsSoftPush2 end _tdsSoftPush2 = nil '
+  .. 'if _tdsSpawnMotion0 ~= nil then beamngEarth_spawnMotion = _tdsSpawnMotion0 or nil _tdsSpawnMotion0 = nil end '
+  .. '_tdsPushCap = nil '
+  .. 'if trafficDriverStyles_launchGear and extensions and extensions.unload then pcall(extensions.unload, "trafficDriverStyles_launchGear") end'
 -- (should one break all the same:) a mod car standing still STUCK_S (active, its own driving, no car within STUCK_AHEAD_M ahead, no junction near) is
 -- broken all the same: taken away like a respawn, seen or not (standing in the lane, it was run into, the player too).
 MC.STUCK_S = 12
 MC.STUCK_AHEAD_M = 40
 MC.STUCK_MS = 1
+MC.HW_MOVES = 3          -- landed on one of hwTraffic's highways, unseen: sent elsewhere at most this many times ...
+MC.HW_MOVE_S = 2         -- ... this long apart (then left to it: it parks the car, hwcompat.lua)
 MC.HIDDEN_S = 2          -- faded out this long, still here: sent elsewhere; twice as long: made visible again
 
 local function lower(s) return type(s) == 'string' and s:lower() or '' end
@@ -82,16 +100,22 @@ function MC.spawnCrash(speed, sinceSpawn)
   return sinceSpawn ~= nil and sinceSpawn <= MC.SPAWN_CRASH_S and (tonumber(speed) or 0) < MC.SPAWN_CRASH_MS
 end
 
-function MC.candidates(models, getModel)
+-- hasFiles(key) (optional): the model's own files there? The player's saved configurations stay in the user folder
+-- when the mod is gone (vehicles/talent/dolboeb.pc, its mod removed): the game still lists "talent" as a car, and the
+-- spawn came to nothing, the next mod car held up for a minute (2026-12-04).
+function MC.candidates(models, getModel, hasFiles)
   local list = {}
   for key, m in pairs(models or {}) do
     local typ = lower(m.Type)
-    if not MC.official(m) and (typ == 'car' or typ == 'truck') then
+    local okF, has = true, true
+    if hasFiles then okF, has = pcall(hasFiles, key) end
+    if not MC.official(m) and (typ == 'car' or typ == 'truck') and okF and has then
       local ok, md = pcall(getModel, key)
       local configs = ok and type(md) == 'table' and md.configs or nil
       for ck, c in pairs(configs or {}) do
         local ct = type(c) == 'table' and lower(c.Type) or 'none'
-        -- (not the player's own saved configurations, Source "Custom": test builds such as "test handling")
+        -- (not the player's own saved configurations, Source "Custom": test builds such as "test handling". Config Type
+        -- "Custom" is not that: the mods' own tuned builds have it too)
         if type(c) == 'table' and not MC.official(c) and c.Source ~= 'Custom' and lower(c['Config Type']) ~= 'police'
             and (ct == '' or ct == 'car' or ct == 'truck') then
           list[#list + 1] = { model = key, config = ck }
@@ -118,6 +142,30 @@ function MC.pick(list, have, rnd)
   local m = from[math.min(#from, math.floor(rnd() * #from) + 1)]
   local cs = byModel[m]
   return cs[math.min(#cs, math.floor(rnd() * #cs) + 1)]
+end
+
+-- BeamNG.Earth's adaptive traffic amount (its setting "Adaptive traffic amount", off by default): the game's active
+-- cars follow the place, the player's full amount in a city, fewer in the suburbs and the country. The mod cars are
+-- outside that amount (out of the traffic's pool), so in the country 2 game cars came with 3 mod cars. Now the most mod
+-- cars go down by the same share: Earth's amount now (applied, else its target) of the player's own (base; a ceiling of
+-- math.huge: the game's cars, numGame). Pure: (the window's most, navgraph.trafficStatus(), numGame) -> the most now
+function MC.adaptiveMax(most, status, numGame)
+  most = tonumber(most) or 0
+  if type(status) ~= 'table' or not status.enabled or status.paused then return most end
+  local base = tonumber(status.base)
+  if base == math.huge then base = tonumber(numGame) end
+  local amount = tonumber(status.applied) or tonumber(status.target)
+  if not base or base <= 0 or base ~= base or not amount or amount ~= amount then return most end
+  local share = math.max(0, math.min(1, amount / base))
+  return math.floor(most * share + 0.5)
+end
+
+-- Earth's adaptive state now (nil: no BeamNG.Earth, or one without it)
+function MC.adaptiveStatus()
+  local ng = package.loaded['beamngEarth/navgraph']
+  if type(ng) ~= 'table' or type(ng.trafficStatus) ~= 'function' then return nil end
+  local ok, s = pcall(ng.trafficStatus)
+  return ok and type(s) == 'table' and s or nil
 end
 
 return MC
