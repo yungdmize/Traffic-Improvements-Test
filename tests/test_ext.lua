@@ -2063,6 +2063,45 @@ do
   M.onUpdate(0.6)
 end
 
+-- the API for another traffic mod (API.md): drivers, the model's terms, helpers into its cars, the adaptive share
+do
+  local A = M.api
+  check('api: version 1, on', A and A.version == 1 and A.enabled() == true)
+  local seq, i = { 0.99, 0.5, 0.95, 0.2 }, 0
+  local d = A.driver(function() i = i + 1 return seq[(i - 1) % #seq + 1] end, nil)
+  check('api: a driver from the caller random numbers', d and d.style and d.aggression and i >= 2, d and d.style)
+  check('api: a driver with no random function still made', A.driver(nil, nil).style ~= nil)
+  check('api: the model terms', A.model({ style = 'calm', under = 0 }).v0f == 1)
+  cmds = {}
+  check('api: equip a car of another mod', A.equip(7001, { style = 'reckless' }) == true and A.guests()[7001] ~= nil)
+  local all = table.concat(cmds[7001] or {}, '\n')
+  check('api: equip sends the light hook, a reckless yellow, the stop line and the helpers',
+    all:find('_tdsSigV', 1, true) and all:find('_tdsRunYellow = true', 1, true) and all:find('_tdsStopBack = 3', 1, true)
+    and all:find('trafficDriverStyles_revGuard', 1, true), all)
+  check('api: no speed or mode commands into it', not all:find('setSpeed', 1, true) and not all:find('setMode', 1, true))
+  local mine = next(M.getCars())
+  check('api: one of our own cars is not equipped', mine == nil or A.equip(mine, {}) == false)
+  cmds = {}
+  check('api: unequip', A.unequip(7001) == true and A.guests()[7001] == nil)
+  all = table.concat(cmds[7001] or {}, '\n')
+  check('api: unequip clears the flags and unloads the helpers', all:find('_tdsRunYellow = false', 1, true)
+    and all:find('extensions.unload("trafficDriverStyles_revGuard")', 1, true), all)
+  check('api: unequip twice: nothing', A.unequip(7001) == false)
+  A.equip(7002, nil)
+  check('api: equip with no driver: a normal one, no yellow run', A.guests()[7002].style == 'normal'
+    and table.concat(cmds[7002] or {}, '\n'):find('_tdsRunYellow = false', 1, true))
+  local ngA = package.loaded['beamngEarth/navgraph']
+  local prevTS = ngA and ngA.trafficStatus
+  check('api: amount without Earth adaptive state: 1', A.amount().share == 1)
+  if ngA then
+    ngA.trafficStatus = function() return { enabled = true, base = 10, applied = 4 } end
+    check('api: amount 4 of 10 -> 0.4', math.abs(A.amount().share - 0.4) < 1e-9 and A.amount().enabled)
+    ngA.trafficStatus = function() return { enabled = false } end
+    check('api: amount off -> 1', A.amount().share == 1 and A.amount().enabled == false)
+    ngA.trafficStatus = prevTS
+  end
+end
+
 cmds = {}
 M.onExtensionUnloaded()
 check('unload: Earth\'s roll wait back', roadsE.deferWhileRolling == roadsE.origDefer)
@@ -2070,6 +2109,8 @@ check('unload: the far clumps Earth\'s own again (its own no-collide groups kept
   and roadsE.treesE.NO_COLLIDE.tuft == true)
 package.loaded['beamngEarth/trees'], package.loaded['beamngEarth/roads'] = nil, nil
 check('unload: legal again', last(1) == 'ai.setSpeedMode("legal")', last(1))
+check('unload: the guest helpers out', M.api.guests()[7002] == nil
+  and table.concat(cmds[7002] or {}, '\n'):find('trafficDriverStyles_revGuard', 1, true) ~= nil)
 check('unload: earth speeding back on', earth.ON == true)
 check('unload: earth overtaking back on', ovt.enabled == true)
 check('unload: earth tuning undone', ng.HALO_M == 0 and ng.RESPAWN_M == ngOwnRespawn)
