@@ -2430,7 +2430,8 @@ local function blockTick(data)
         end
         -- (the player waiting behind a car with no crash action to let go, a wreck: put elsewhere, in sight too)
         local letGo = act and OB.PULL_ACTS[act] and role.resetAction
-        if held >= OB.BLOCK_GIVEUP_S or (held >= OB.BLOCK_S and (not seen or (player and not letGo))) then
+        local wreck = (tonumber(b.v.damage) or 0) >= OB.WRECK_DMG     -- (letting a wreck's action go does not move it)
+        if held >= OB.BLOCK_GIVEUP_S or (held >= OB.BLOCK_S and (not seen or wreck or (player and not letGo))) then
           teleportAway(b.id)
           blockSince[b.id], live[b.id] = nil, nil
           if st.log then pcall(LOG.note, b.id, 'blockerAway', { act = act, dmg = math.floor(tonumber(b.v.damage) or 0),

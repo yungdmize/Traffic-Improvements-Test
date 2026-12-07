@@ -377,7 +377,11 @@ O.BLOCK_QUEUE = 2
 O.BLOCK_BEHIND_M = 30
 O.BLOCK_LAT_M = 4
 O.BLOCK_S = 15
-O.BLOCK_GIVEUP_S = 40
+-- (2026-12-07: 40 -> 25; and a car with WRECK_DMG damage goes at BLOCK_S in sight too, crash action or not: a wreck
+-- with 13891 damage in "pullOver" stood in front of the player on the M-12 with a queue behind it; letting its
+-- action go at 15 s did not move it, so the road stayed shut until 40 s. One with 4550 drove off on its own.)
+O.BLOCK_GIVEUP_S = 25
+O.WRECK_DMG = 5000
 
 -- Pure: how many of the cars in list ({x, y, dx, dy}, their own heading, unit) have the car at bx, by in front of them
 -- on their way: within BLOCK_BEHIND_M ahead of them, BLOCK_LAT_M to the side. The car's own heading does not count:

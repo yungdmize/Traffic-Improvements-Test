@@ -1495,11 +1495,20 @@ do
   teleported = {}
   local function has(x) for _, v in ipairs(teleported) do if v == x then return true end end return false end
   for _, i in ipairs({ 113, 114 }) do traffic[i].role.actionName = 'none' end
+  -- (2026-12-07) a broken car with no damage to speak of, seen: given BLOCK_GIVEUP_S (25 s)
+  traffic[112].damage = 0
   for _ = 1, 34 do M.onUpdate(0.5) end
-  check('a seen wreck with a queue: still there 17 s on', not has(112))
-  for _ = 1, 50 do M.onUpdate(0.5) end
-  check('a seen wreck with a queue: put elsewhere 40 s on', has(112))
+  check('a seen broken car with a queue: still there 17 s on', not has(112))
+  for _ = 1, 18 do M.onUpdate(0.5) end
+  check('a seen broken car with a queue: put elsewhere 25 s on', has(112))
   check('the cars queued behind it: left', not has(113) and not has(114))
+  -- a seen wreck (WRECK_DMG or more): 15 s on, in sight too (letting its action go does not move it)
+  teleported = {}
+  traffic[112].damage = 40000
+  for _ = 1, 26 do M.onUpdate(0.5) end
+  check('a seen wreck with a queue: still there 13 s on', not has(112))
+  for _ = 1, 8 do M.onUpdate(0.5) end
+  check('a seen wreck with a queue: put elsewhere 15 s on', has(112))
   -- out of sight: 15 s on
   teleported = {}
   camPos, camFwd = P(0, 0), { x = -1, y = 0, z = 0 }
