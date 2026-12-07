@@ -2864,6 +2864,27 @@ end
 M.api = API
 end
 
+-- (S.offFastRoads) the car rebuilt as another configuration of its model, the one of a random other traffic car; it
+-- keeps its id and its place in the game's traffic, and gets a new driver on the next tick (its Lua starts afresh)
+local robotSwapT = nil
+local function swapRobotVan(id, c)
+  local cv = rawget(_G, 'core_vehicles')
+  local obj = getObjectByID(id)
+  if not (cv and cv.replaceVehicle and obj and type(c.model) == 'string') then return false end
+  local keys = {}
+  for oid, oc in pairs(cars) do
+    if oid ~= id and oc.model == c.model then keys[#keys + 1] = oc.config end
+  end
+  local key = S.swapFor(keys, math.random, c.model == 'simple_traffic' and 'covet_base' or nil)
+  if not key then return false end
+  local ok = pcall(cv.replaceVehicle, c.model, { config = 'vehicles/' .. c.model .. '/' .. key .. '.pc' }, obj)
+  if not ok then return false end
+  if st.log then pcall(LOG.note, id, 'robotSwap', { from = c.config, to = key }) end
+  log('I', 'trafficDriverStyles', string.format('car %d: %s swapped for %s (no robot vans on fast roads)', id, tostring(c.config), key))
+  cars[id], patched[id] = nil, nil
+  return true
+end
+
 local function tick()
   local gt = rawget(_G, 'gameplay_traffic')
   if not (gt and gt.getTrafficData) then return end
@@ -2971,6 +2992,12 @@ local function tick()
       local e = tr and tr.n1 ~= '' and edgeOf(nodes, tr.n1, tr.n2) or nil
       local limit = limitOf(e) or (tr and tonumber(tr.speedLimit))
       c.limit = limit
+      -- a robot delivery van on a fast road: another traffic car's configuration, out of sight (S.offFastRoads)
+      if st.noRobotVans ~= false and limit and limit * S.KMH >= S.NO_FAST_ROAD_KMH and S.offFastRoads(c.config)
+        and clock - (robotSwapT or -1e9) >= S.SWAP_EVERY_S then
+        local okS, seenNow = pcall(seenByCamera, id)
+        if okS and not seenNow then robotSwapT = clock; pcall(swapRobotVan, id, c) end
+      end
       local cmd
       -- a speed camera ahead (or being passed): the style's cap there, braked down to in time
       local camCap, camDist = nil, nil

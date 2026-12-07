@@ -33,7 +33,8 @@ S.DEFAULTS = {
   modCarsMax = 3,
   modCarsBad = {},       -- mod car models left out: they "crash" standing right after every spawn (modcars.lua SPAWN_CRASH_*)
   mpLocalTraffic = false, -- BeamMP: the traffic and parked cars this player's game spawns not sent to the server (off: shared)
-  obstacles = true,      -- invisible obstacles on the road ahead of traffic (BeamNG.Earth's stale tree collision): obstacles.lua
+  obstacles = true,
+  noRobotVans = true,    -- simple_traffic's robot delivery vans (Careful-Bot) swapped out on fast roads (S.offFastRoads)      -- invisible obstacles on the road ahead of traffic (BeamNG.Earth's stale tree collision): obstacles.lua
   shares = { calm = 30, normal = 55, reckless = 15 },
   calm = { under = { 0, 6 }, aggression = { 0.25, 0.33 } },              -- % under the limit
   normal = { overRoad = { 4, 19 }, overTown = { 3, 12 }, aggression = { 0.33, 0.50 } },   -- km/h over it
@@ -480,6 +481,29 @@ end
 function S.label(d, cap, limit, speed)
   local function k(x) return x and string.format('%.0f', x * S.KMH) or '--' end
   return string.format('%s%s  %s / %s  (%s km/h)', d.style, d.keepLeft and ' (left)' or '', k(cap), k(limit), k(speed))
+end
+
+-- The game's traffic pool draws simple_traffic's robot delivery vans ("Careful-Bot", "robotvan_*": a 45 km/h city
+-- delivery robot) onto motorways too (owner 2026-12-07: "take these off the highways"). A traffic car whose
+-- configuration matches one of these, on a road limited to NO_FAST_ROAD_KMH or more, is swapped for the configuration
+-- of another car in the traffic once nobody sees it (the pool reuses its cars, so once is enough).
+S.NO_FAST_ROAD = { 'robotvan' }
+S.NO_FAST_ROAD_KMH = 70
+S.SWAP_EVERY_S = 2
+function S.offFastRoads(cfgKey)
+  if type(cfgKey) ~= 'string' then return false end
+  local k = cfgKey:lower()
+  for _, p in ipairs(S.NO_FAST_ROAD) do if k:find(p, 1, true) then return true end end
+  return false
+end
+-- keys: the configurations of the other traffic cars of the same model; rnd() in [0, 1). -> a key | fallback | nil
+function S.swapFor(keys, rnd, fallback)
+  local ok = {}
+  for _, k in ipairs(keys or {}) do
+    if type(k) == 'string' and not S.offFastRoads(k) and not k:find('_parked', 1, true) then ok[#ok + 1] = k end
+  end
+  if #ok == 0 then return fallback end
+  return ok[math.min(#ok, math.floor((rnd and rnd() or 0) * #ok) + 1)]
 end
 
 return S
