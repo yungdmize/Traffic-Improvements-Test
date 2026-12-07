@@ -1388,10 +1388,10 @@ do
   check('face-off unseen: put elsewhere, no waiting', #teleported >= 1)
   traffic[90], traffic[91] = nil, nil
   getObjectByID = objW
-  -- an insurance exchange with another traffic car: let go 5 s on; with the player: left to the game
+  -- an insurance exchange with another traffic car: let go 5 s on; with the player: left to the game (a slow road)
   local reset = {}
   car(92, 'b', 'c', 300, 0)
-  car(93, 'b', 'c', 320, 0)
+  car(93, 'b', 's', 320, 0)
   for _, i in ipairs({ 92, 93 }) do
     traffic[i].role.actionName = 'askInsurance'
     traffic[i].role.resetAction = function(self) reset[i] = true self.actionName = 'none' end
@@ -1404,6 +1404,24 @@ do
   check('insurance with a traffic car: let go 5 s on', reset[92] == true)
   check('insurance with the player: left to the game', not reset[93])
   traffic[92], traffic[93] = nil, nil
+  -- on a fast road (90 km/h here) the player's exchange and the pull-over after its own bump go too, 6 s on
+  car(96, 'b', 'c', 340, 0)
+  car(97, 'b', 'c', 360, 0)
+  traffic[96].role.actionName = 'askInsurance'
+  traffic[97].role.actionName = 'pullOver'
+  traffic[97].role.flags = { askInsurance = 1 }
+  for _, i in ipairs({ 96, 97 }) do
+    traffic[i].role.resetAction = function(self) reset[i] = true self.actionName = 'none' end
+  end
+  M.onTrafficAction(96, 'askInsurance', { targetId = 99, data = {} })
+  M.onTrafficAction(97, 'pullOver', { targetId = 99, data = { reason = 'selfCollision' } })
+  for _ = 1, 10 do M.onUpdate(0.5) end
+  check('fast road: not under 6 s', not reset[96] and not reset[97])
+  for _ = 1, 4 do M.onUpdate(0.5) end
+  check('fast road: the exchange with the player let go', reset[96] == true)
+  check('fast road: the pull-over after its bump let go, no exchange after', reset[97] == true
+    and traffic[97].role.flags.askInsurance == nil)
+  traffic[96], traffic[97] = nil, nil
   camFwd = { x = -1, y = 0, z = 0 }
 end
 

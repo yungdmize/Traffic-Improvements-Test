@@ -2334,16 +2334,22 @@ M._faceoffScan = faceoffScan       -- (tests)
 
 -- Cars stopped for an insurance exchange with another traffic car (obstacles.lua INSURE_S): let go
 local insure = {}
+-- cars let go there for being on a fast road (OB.FAST_STOP_*), the player their other car or not (a field of M: the main
+-- chunk is at Lua's 200 locals)
+M._fastStop = {}
 local function insuranceTick(data)
   for id, at in pairs(insure) do
     if clock >= at then
       insure[id] = nil
       local v = data[id]
-      if type(v) == 'table' and type(v.role) == 'table' and v.role.actionName == 'askInsurance' and v.role.resetAction then
+      local act = type(v) == 'table' and type(v.role) == 'table' and v.role.actionName
+      if (act == 'askInsurance' or (M._fastStop[id] and act == 'pullOver')) and v.role.resetAction then
+        if type(v.role.flags) == 'table' then v.role.flags.askInsurance = nil end
         v.role:resetAction()
         send(id, 'electrics.set_warn_signal(0)')
-        if st.log then pcall(LOG.note, id, 'insuranceGo', {}) end
+        if st.log then pcall(LOG.note, id, 'insuranceGo', { fast = M._fastStop[id] or nil }) end
       end
+      M._fastStop[id] = nil
     end
   end
 end
@@ -3847,6 +3853,19 @@ function M.onTrafficAction(id, name, data)
     local target = type(data) == 'table' and tonumber(data.targetId) or 0
     local okP, pid = pcall(function() return be:getPlayerVehicleID(0) end)
     if target ~= 0 and not (okP and pid == target) then insure[id] = clock + OB.INSURE_S end
+  end
+  -- on a fast road the stop after its own bump is let go too, the player's bump included
+  if st.on and (name == 'askInsurance' or name == 'pullOver') then
+    local args = type(data) == 'table' and data.data
+    local reason = type(args) == 'table' and args.reason
+    if name == 'askInsurance' or reason == 'selfCollision' then
+      local gtr = rawget(_G, 'gameplay_traffic')
+      local v = gtr and gtr.getTrafficData and gtr.getTrafficData()[id]
+      local lim = type(v) == 'table' and type(v.tracking) == 'table' and tonumber(v.tracking.speedLimit)
+      if lim and lim >= OB.FAST_STOP_MS and not (insure[id] and insure[id] <= clock + OB.FAST_STOP_S) then
+        insure[id], M._fastStop[id] = clock + OB.FAST_STOP_S, true
+      end
+    end
   end
   local ok, err = pcall(witnessGo, id, name, data)
   if not ok then log('E', 'trafficDriverStyles', 'witness: ' .. tostring(err)) end

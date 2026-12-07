@@ -351,6 +351,11 @@ end
 -- stood across the road east of that junction, the traffic round them stuck (2026-12-04). One whose other car is not
 -- the player's: back to its driving INSURE_S on (still in askInsurance then).
 O.INSURE_S = 5
+-- On a fast road every such stop is let go FAST_STOP_S on, the player's included: a van bumped on the M-12 stood in
+-- its lane at 100 km/h waiting for an exchange with him, and drove off only once he had passed it and crashed
+-- (2026-12-08). Fast: a speed limit of FAST_STOP_MS or more where the car is (its road tracking).
+O.FAST_STOP_MS = 16.6
+O.FAST_STOP_S = 6
 
 -- Backing up into the car behind (the car's own lua/vehicle/extensions/trafficDriverStyles/revGuard.lua holds the
 -- brakes on): loaded into each car with its speed (again every REV_RESEND_S). Held REV_FRONT_S: out of sight, put
