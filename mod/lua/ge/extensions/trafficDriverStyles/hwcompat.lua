@@ -33,6 +33,16 @@ function H.on()
   return true
 end
 
+-- (its "ours" build) a car it just set down in place of one of its far cars he caught up (worldtraffic.handOver, within
+-- `within` s): put where he already saw a car, at that car's speed; not one of the game's respawns
+function H.justSetDown(id, within)
+  local wt, w = loaded('worldtraffic'), loaded('world')
+  if type(wt) ~= 'table' or type(wt.setDown) ~= 'table' or not wt.setDown[id] then return false end
+  if type(w) ~= 'table' or type(w.now) ~= 'function' then return false end
+  local ok, t = pcall(w.now)
+  return ok and type(t) == 'number' and t - wt.setDown[id] < (within or 3)
+end
+
 -- One of its own cars (its pool, a semi's trailer)?
 function H.owns(id)
   local r = loaded('real')

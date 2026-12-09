@@ -45,8 +45,9 @@ core_vehicles = { getModel = function(model)
 end }
 function vec3(x, y, z) return { x = x, y = y, z = z } end
 local teleported = {}
+local tpArgs
 gameplay_traffic = { getTrafficData = function() return traffic end,
-  forceTeleport = function(id) teleported[#teleported + 1] = id return 'done' end }
+  forceTeleport = function(id, _, _, lo, hi) teleported[#teleported + 1] = id tpArgs = { id, lo, hi } return 'done' end }
 local camPos, camFwd = P(0, 0), { x = 1, y = 0, z = 0 }
 core_camera = { getPosition = function() return camPos end, getForward = function() return camFwd end }
 local function car(id, n1, n2, x, speed)
@@ -541,6 +542,41 @@ local l44
 for _, cmd in ipairs(cmds[44] or {}) do if cmd:find('pcall%(thrusters%.applyVelocity,_d') then l44 = tonumber(cmd:match('_d%*([%d%.]+)')) end end
 check('closing fast behind: launched at once, at its speed', l44 and l44 >= 23.4, l44)
 traffic[44], traffic[45] = nil, nil
+-- (2026-12-09) put back 150 m ahead of the player doing 216 km/h, standing: put back again, farther (its flee launch
+-- goes to 130 km/h at most)
+tpArgs = nil
+car(46, 'b', 'c', 360, 2)
+traffic[46].tracking.alignment = 1
+traffic[46].tracking.dirVec = { x = 1, y = 0, z = 0 }
+local pl99 = traffic[99]
+traffic[99] = { isAi = false, state = 'active', respawnCount = 0, speed = 60, pos = P(210, 0), vel = { x = 60, y = 0, z = 0 } }
+M.onUpdate(0.2)
+traffic[46].respawnCount = 1
+M.onUpdate(0.2)
+M.onUpdate(0.2)
+check('put back right in front of him coming fast: again, farther', tpArgs and tpArgs[1] == 46 and tpArgs[2] >= 300,
+  tpArgs and tpArgs[2])
+tpArgs = nil
+traffic[46].respawnCount = 4
+traffic[99].vel, traffic[99].speed = { x = 25, y = 0, z = 0 }, 25
+M.onUpdate(0.2)
+M.onUpdate(0.2)
+check('... not when its flee launch takes it to his speed (90 km/h)', tpArgs == nil)
+traffic[99].vel, traffic[99].speed = { x = 60, y = 0, z = 0 }, 60
+tpArgs = nil
+traffic[46].respawnCount = 2
+traffic[99].vel, traffic[99].speed = { x = 14, y = 0, z = 0 }, 14
+M.onUpdate(0.2)
+M.onUpdate(0.2)
+check('... not when he comes at the limit', tpArgs == nil)
+traffic[46].respawnCount = 3
+traffic[99].vel, traffic[99].speed = { x = 60, y = 0, z = 0 }, 60
+traffic[99].pos = P(210, 30)
+M.onUpdate(0.2)
+M.onUpdate(0.2)
+check('... nor when he is on another road beside it', tpArgs == nil)
+traffic[46], traffic[99] = nil, pl99
+for i = #teleported, 1, -1 do if teleported[i] == 46 then table.remove(teleported, i) end end
 
 -- lanes: a straight two-lane one-way road x 2000 -> 3000 (half width 3.5), and a two-way one 0 -> 1500 at y = 5000
 nodes.m1 = { pos = P(2000, 0), radius = 3.5, links = {} }

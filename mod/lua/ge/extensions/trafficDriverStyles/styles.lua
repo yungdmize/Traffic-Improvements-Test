@@ -112,6 +112,29 @@ function S.fleeFrom(dist, v, myV)
   local closing = v - (tonumber(myV) or 0)
   return closing >= S.FLEE_MIN_CLOSING_MS and dist < S.FLEE_M + closing * S.FLEE_S
 end
+-- A car the game put back ahead of the player, in his way, that he reaches within TOO_CLOSE_S of his closing (TOO_CLOSE_MIN_
+-- CLOSING_MS or more): put back again farther away, at least TOO_CLOSE_FAR_S of his closing. The game puts a respawn
+-- 120-250 m ahead and nearly standing (2-5 m/s on a 50 road, gameplay/traffic.lua respawnSpeed) as if he drove the limit:
+-- at 155 km/h on a 50 road he ran into one 4 s after it was put 222 m ahead of him, standing at a junction (no launch
+-- there), in game 2026-12-09.
+S.TOO_CLOSE_S = 8
+S.TOO_CLOSE_MIN_CLOSING_MS = 12
+S.TOO_CLOSE_SIDE_M = 6
+S.TOO_CLOSE_FAR_S = 14
+S.TOO_CLOSE_MAX_AGE_S = 1.5
+-- Pure: the player dist m behind doing v along the way, the car doing myV: too close? -> his closing (m/s) | nil
+function S.tooCloseAhead(dist, v, myV)
+  v = tonumber(v) or 0
+  if v > S.FLEE_REAL_MAX_MS or not dist or dist < 0 then return nil end
+  local closing = v - (tonumber(myV) or 0)
+  if closing >= S.TOO_CLOSE_MIN_CLOSING_MS and dist < closing * S.TOO_CLOSE_S then return closing end
+  return nil
+end
+-- Pure: the search distances (min, max) of the second put-back for a closing of `closing` m/s
+function S.tooCloseFar(closing)
+  local lo = math.max(250, (tonumber(closing) or 0) * S.TOO_CLOSE_FAR_S)
+  return lo, math.min(1600, lo * 2)
+end
 -- Pure: a flee launch target: the one behind's speed (FLEE_MAX_MS at most), not under its own start speed; a weak car
 -- (hp, kg known, under FLEE_WEAK_HPT) its own start speed only
 function S.fleeTarget(own, flee, hp, kg)
