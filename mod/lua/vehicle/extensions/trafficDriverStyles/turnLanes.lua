@@ -169,6 +169,78 @@ local function laneBusy(nd, x, w, objs)
 end
 M._laneBusy = laneBusy
 
+-- Lane-change guard (2026-12-10 drive, M-30: "one changed lanes right into me"). Where the route leaves the road's
+-- natural continuation ai.lua plans a lane change (route.laneChanges) up to 600 m ahead at speed and looks at the target
+-- lane only within 100 m of the fork and only from 1.2 car lengths behind: a car coming up fast behind in that lane, or
+-- one beside us further from the fork, is not seen. While one is there the lane change waits (its side set to 0, given
+-- back once the lane is clear). Within GUARD_EXIT_M of the fork it is given back anyway: the stock check then either
+-- sees the car and takes the other road, or changes lanes as it would have.
+M.GUARD_ON = true
+M.GUARD_BEHIND_S = 3.0      -- a car closing from behind this many seconds back keeps the lane closed
+M.GUARD_BEHIND_M = 4        -- and always this much behind our rear
+M.GUARD_AHEAD_M = 6         -- ahead of our front
+M.GUARD_LAT_MIN, M.GUARD_LAT_MAX = 1.2, 6.5
+M.GUARD_EXIT_M = 60
+M.guard = { holds = 0, frees = 0, exits = 0 }
+
+-- Pure: the first object in the target lane (side +1 right, -1 left) of a car at pos heading dir moving at vel,
+-- length len; objects {id = {pos, vel, dirVec}}. Returns id, along (m, + ahead), closing (m/s, + when it is faster).
+function M.sideBusy(pos, dir, vel, len, side, objects, selfId)
+  if not (pos and dir and objects and side and side ~= 0) then return nil end
+  local dx, dy = dir.x, dir.y
+  local dn = math.sqrt(dx * dx + dy * dy)
+  if dn < 1e-6 then return nil end
+  dx, dy = dx / dn, dy / dn
+  local rx, ry = dy, -dx                      -- right of the heading (z up)
+  local evA = vel and (vel.x * dx + vel.y * dy) or 0
+  len = len or 4.6
+  for id, v in pairs(objects) do
+    local p, vd = v.pos, v.dirVec
+    if id ~= selfId and p and vd and v.active ~= false and (vd.x * dx + vd.y * dy) > 0.7
+        and math.abs((p.z or 0) - (pos.z or 0)) < 4 then
+      local ox, oy = p.x - pos.x, p.y - pos.y
+      local lat = (ox * rx + oy * ry) * side
+      if lat > M.GUARD_LAT_MIN and lat < M.GUARD_LAT_MAX then
+        local along = ox * dx + oy * dy
+        local ovA = v.vel and (v.vel.x * dx + v.vel.y * dy) or evA
+        local closing = ovA - evA
+        local behind = len + M.GUARD_BEHIND_M + math.max(0, closing) * M.GUARD_BEHIND_S
+        local ahead = len + M.GUARD_AHEAD_M + math.max(0, -closing)
+        if along > -behind and along < ahead then return id, along, closing end
+      end
+    end
+  end
+  return nil
+end
+
+function M.guardLaneChange(r)
+  if not M.GUARD_ON then return end
+  local lc = r and r.laneChanges and r.laneChanges[1]
+  if not lc then return end
+  if lc.tdsSide and lc.side ~= 0 then lc.tdsSide = nil end    -- the AI set a side itself meanwhile
+  local side = lc.tdsSide or lc.side
+  if not side or side == 0 then return end
+  local pos, dir, vel = obj:getPosition(), obj:getDirectionVector(), obj:getVelocity()
+  local md = mapmgr.mapData
+  local ex = md and md.positions and r.path and md.positions[r.path[lc.pathIdx or 0] or '']
+  local nearExit = ex and ((ex.x - pos.x) ^ 2 + (ex.y - pos.y) ^ 2) < M.GUARD_EXIT_M ^ 2
+  M.len = M.len or (obj.getInitialLength and obj:getInitialLength()) or 4.6
+  local id, along, closing
+  if not nearExit then id, along, closing = M.sideBusy(pos, dir, vel, M.len, side, mapmgr.getObjects() or {}, objectId) end
+  if id then
+    if not lc.tdsSide then
+      lc.tdsSide, lc.side = side, 0
+      M.guard.holds = M.guard.holds + 1
+      obj:queueGameEngineLua(string.format(
+        'if trafficDriverStyles and trafficDriverStyles.onLaneHold then trafficDriverStyles.onLaneHold(%d, %d, %d, %.1f, %.1f) end',
+        objectId or obj:getId(), tonumber(id) or -1, side, along or 0, closing or 0))
+    end
+  elseif lc.tdsSide then
+    lc.side, lc.tdsSide = lc.tdsSide, nil
+    if nearExit then M.guard.exits = M.guard.exits + 1 else M.guard.frees = M.guard.frees + 1 end
+  end
+end
+
 -- After each AI frame: the plan nodes ahead (MIN_M off the car at least, or MIN_S at its speed, so no swerve) put in
 -- the lane for the turn ahead. The AI picks each new node's lane from the last one's (getBestLane: the lane nearest),
 -- so the next nodes keep to it. Only plain road nodes, the same lanes in and out (on a junction the AI works the lanes
@@ -179,6 +251,10 @@ M.MIN_S = 2.5
 function M.apply()
   if ai.mode ~= 'traffic' then return end
   local r = route()
+  if r then
+    local okG, errG = pcall(M.guardLaneChange, r)
+    if not okG then M.guardErr = errG end
+  end
   local plan, path = r and r.plan, r and r.path
   local md = mapmgr.mapData
   if not (plan and path and md and md.positions and md.graph) then return end

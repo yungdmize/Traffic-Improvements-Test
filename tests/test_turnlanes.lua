@@ -190,5 +190,42 @@ currentRoute = nil
 check('no route: nothing', pcall(TL.apply))
 check('changes counted', (TL.changed or 0) >= 4, TL.changed)
 
+
+-- lane-change guard: a route lane change waits while the target lane has a car beside or closing from behind
+do
+  local N = P(0, 1)
+  local function o(x, y, v, dy) return { pos = P(x, y), dirVec = P(0, dy or 1), vel = P(0, (dy or 1) * v), active = true } end
+  local pos, vel = P(0, 0), P(0, 25)
+  check('guard: beside on the right', TL.sideBusy(pos, N, vel, 4.6, 1, { [2] = o(3.6, 0, 25) }, 1) == 2)
+  check('guard: the left free', TL.sideBusy(pos, N, vel, 4.6, -1, { [2] = o(3.6, 0, 25) }, 1) == nil)
+  check('guard: 30 m back 11 m/s faster', TL.sideBusy(pos, N, vel, 4.6, -1, { [2] = o(-3.6, -30, 36) }, 1) == 2)
+  check('guard: 30 m back at our speed', TL.sideBusy(pos, N, vel, 4.6, -1, { [2] = o(-3.6, -30, 25) }, 1) == nil)
+  check('guard: oncoming', TL.sideBusy(pos, N, vel, 4.6, 1, { [2] = o(3.6, 0, 25, -1) }, 1) == nil)
+  check('guard: two lanes over', TL.sideBusy(pos, N, vel, 4.6, 1, { [2] = o(7.4, 0, 25) }, 1) == nil)
+  check('guard: ourselves', TL.sideBusy(pos, N, vel, 4.6, 1, { [1] = o(3.6, 0, 25) }, 1) == nil)
+
+  local sent
+  car.pos, car.vel = P(0, 0), P(0, 25)
+  obj.getDirectionVector = function() return P(0, 1) end
+  obj.getId = function() return 1 end
+  obj.queueGameEngineLua = function(_, s) sent = s end
+  for k in pairs(objects) do objects[k] = nil end
+  objects[2] = o(-3.6, -2, 25)
+  positions.far = P(0, 300)
+  local lc = { pathIdx = 2, side = -1 }
+  local r = { path = { 's', 'far' }, laneChanges = { lc } }
+  TL.guardLaneChange(r)
+  check('guard: held', lc.side == 0 and lc.tdsSide == -1, lc.side)
+  check('guard: reported', sent and sent:find('onLaneHold%(1, 2, %-1'), sent)
+  objects[2] = o(-3.6, 40, 25)
+  TL.guardLaneChange(r)
+  check('guard: given back once clear', lc.side == -1 and lc.tdsSide == nil, lc.side)
+  objects[2] = o(-3.6, -2, 25)
+  positions.far = P(0, 40)
+  TL.guardLaneChange(r)
+  check('guard: near the fork the stock check decides', lc.side == -1, lc.side)
+  check('guard: one hold', TL.guard.holds == 1, TL.guard.holds)
+end
+
 print(pass .. ' passed, ' .. fail .. ' failed')
 if fail > 0 then os.exit(1) end

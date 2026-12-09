@@ -3414,6 +3414,20 @@ function M.onSigHook(id, ok)
 end
 function M.getSigHooks() return sigHooks end
 
+-- A car's route lane change held while the target lane was taken (in the car: turnLanes.lua guardLaneChange)
+M._laneHolds = { n = 0, player = 0 }   -- (a field: the chunk is at its 200 locals)
+function M.onLaneHold(id, by, side, along, closing)
+  local laneHolds = M._laneHolds
+  laneHolds.n = laneHolds.n + 1
+  local pv = be and be.getPlayerVehicle and be:getPlayerVehicle(0)
+  local isPlayer = pv and pv:getId() == by or false
+  if isPlayer then laneHolds.player = laneHolds.player + 1 end
+  if st.log then
+    pcall(LOG.note, id, 'laneHold', { by = by, player = isPlayer or nil, side = side, along = along, closing = closing })
+  end
+end
+function M.getLaneHolds() return M._laneHolds end
+
 -- A car's gearbox put back into arcade or its worn synchros mended (in the car: launchGear.lua watch)
 local gearFixes = { arcade = 0, mend = 0 }
 function M.onGearbox(id, what, a, b)
