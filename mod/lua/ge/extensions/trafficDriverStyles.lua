@@ -728,28 +728,39 @@ end
 -- The player behind a car just put back, in its way (S.TOO_CLOSE_SIDE_M of its line), reaching it too soon (S.tooCloseAhead)?
 -- -> his closing (m/s) | nil
 -- (a field, not a local: the main chunk is at the 200 locals limit)
-function M._playerTooClose(data, id, tr, myV, launchable)
+function M._playerTooClose(data, id, tr, myV, launchable, anyCar)
   if not (tr and tr.pos and tr.dirVec) then return nil end
-  local okP, pid = pcall(function() return be:getPlayerVehicleID(0) end)
-  local o = okP and pid and pid ~= id and data[pid] or nil
-  if type(o) ~= 'table' or o.isAi ~= false then return nil end
-  local p, vel = o.pos or (o.tracking and o.tracking.pos), o.vel
-  if not p then return nil end
   local fx, fy = tr.dirVec.x, tr.dirVec.y
   local fl = math.sqrt(fx * fx + fy * fy)
   if fl < 0.01 then return nil end
   fx, fy = fx / fl, fy / fl
-  local rx, ry = p.x - tr.pos.x, p.y - tr.pos.y
-  local along, side = rx * fx + ry * fy, math.abs(rx * fy - ry * fx)
-  if along >= 0 or side > S.TOO_CLOSE_SIDE_M then return nil end
-  local va = vel and (vel.x * fx + vel.y * fy) or (tonumber(o.speed) or 0)
-  -- (the speed its flee launch takes it to, as far as that goes: a weak car its own, none at a junction)
-  local reach = myV
-  if launchable ~= false then
-    local c = cars[id]
-    reach = math.max(myV or 0, S.fleeTarget(myV, math.min(va, S.FLEE_REAL_MAX_MS), c and c.hp, c and c.kg) or 0)
+  local okP, pid = pcall(function() return be:getPlayerVehicleID(0) end)
+  if not okP then pid = nil end
+  -- (2026-12-10, M-30: a mod car, never launched, put back 20 m ahead of a reckless one doing 115 km/h: hit 0.5 s on.
+  -- anyCar: one that cannot be launched looks at every car behind it, not only the player)
+  local worst
+  for oid, o in pairs(data) do
+    local isPlayer = oid == pid and type(o) == 'table' and o.isAi == false
+    if oid ~= id and type(o) == 'table' and (isPlayer or (anyCar and o.isAi and o.state == 'active')) then
+      local p, vel = o.pos or (o.tracking and o.tracking.pos), o.vel
+      if p then
+        local rx, ry = p.x - tr.pos.x, p.y - tr.pos.y
+        local along, side = rx * fx + ry * fy, math.abs(rx * fy - ry * fx)
+        if along < 0 and side <= S.TOO_CLOSE_SIDE_M then
+          local va = vel and (vel.x * fx + vel.y * fy) or (tonumber(o.speed) or 0)
+          -- (the speed its flee launch takes it to, as far as that goes: a weak car its own, none at a junction)
+          local reach = myV
+          if launchable ~= false then
+            local c = cars[id]
+            reach = math.max(myV or 0, S.fleeTarget(myV, math.min(va, S.FLEE_REAL_MAX_MS), c and c.hp, c and c.kg) or 0)
+          end
+          local cl = S.tooCloseAhead(-along, va, reach)
+          if cl and (not worst or cl > worst) then worst = cl end
+        end
+      end
+    end
   end
-  return S.tooCloseAhead(-along, va, reach)
+  return worst
 end
 
 -- The push cap of a car just respawned (S.pushCap): BeamNG.Earth launches it 0.4 s after it is placed, looking at no
@@ -2689,15 +2700,16 @@ local function fleeScan()
       local age = clock - fs.at
       local c = cars[id]
       -- (put back right in front of the player coming fast: put back again, farther; once a respawn)
-      if not fs.far and age >= S.FLEE_AFTER_S and age < S.TOO_CLOSE_MAX_AGE_S and v.isAi and not modCars.ids[id]
+      if not fs.far and age >= S.FLEE_AFTER_S and age < S.TOO_CLOSE_MAX_AGE_S and v.isAi
           and (v.state == 'fadeIn' or v.state == 'active') and not HW.taken(id) and not HW.justSetDown(id, 3) then
         if not nodes then
           local m = map and map.getMap and map.getMap()
           nodes = m and m.nodes or {}
         end
         local okJ, atJunction = pcall(nearJunction, nodes, v.tracking or {})
+        local mc = modCars.ids[id] and true or false   -- (a mod car is never launched: every car behind counts)
         local okC, closing = pcall(M._playerTooClose, data, id, v.tracking, tonumber(v.speed) or 0,
-          not (okJ and atJunction))
+          not (okJ and atJunction) and not mc, mc)
         if okC and closing then
           fs.far, fs.done = true, true
           local tp = gt.forceTeleport == guardedTeleport and origTeleport or gt.forceTeleport

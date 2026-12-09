@@ -577,6 +577,30 @@ M.onUpdate(0.2)
 check('... nor when he is on another road beside it', tpArgs == nil)
 traffic[46], traffic[99] = nil, pl99
 for i = #teleported, 1, -1 do if teleported[i] == 46 then table.remove(teleported, i) end end
+-- (2026-12-10, M-30) a mod car (never launched) put back 20 m ahead of a reckless AI car doing 115 km/h: put back
+-- again, farther (anyCar: every car behind counts); an ordinary car there is launched instead (above), not put back
+car(47, 'b', 'c', 360, 2)
+traffic[47].tracking.alignment = 1
+traffic[47].tracking.dirVec = { x = 1, y = 0, z = 0 }
+car(48, 'b', 'c', 340, 32)
+traffic[48].vel = { x = 32, y = 0, z = 0 }
+local cl47 = M._playerTooClose(traffic, 47, traffic[47].tracking, 2, false, true)
+check('mod car right in front of a fast AI car: too close', cl47 and cl47 >= 29, cl47)
+check('... only the player counts for one that can be launched', M._playerTooClose(traffic, 47, traffic[47].tracking, 2, true, false) == nil)
+traffic[48].vel, traffic[48].speed = { x = 13, y = 0, z = 0 }, 13      -- (closing 11 m/s: under TOO_CLOSE_MIN_CLOSING_MS)
+check('... not when that car comes not much faster', M._playerTooClose(traffic, 47, traffic[47].tracking, 2, false, true) == nil)
+traffic[48].vel, traffic[48].speed = { x = 32, y = 0, z = 0 }, 32
+traffic[48].pos = P(340, 30)
+check('... nor from another road beside it', M._playerTooClose(traffic, 47, traffic[47].tracking, 2, false, true) == nil)
+traffic[48].pos = P(340, 0)
+tpArgs = nil
+M.onUpdate(0.2)
+traffic[47].respawnCount = 1
+M.onUpdate(0.2)
+M.onUpdate(0.2)
+check('... an ordinary car there is launched, not put back', tpArgs == nil)
+traffic[47], traffic[48] = nil, nil
+for i = #teleported, 1, -1 do if teleported[i] == 47 then table.remove(teleported, i) end end
 
 -- lanes: a straight two-lane one-way road x 2000 -> 3000 (half width 3.5), and a two-way one 0 -> 1500 at y = 5000
 nodes.m1 = { pos = P(2000, 0), radius = 3.5, links = {} }
