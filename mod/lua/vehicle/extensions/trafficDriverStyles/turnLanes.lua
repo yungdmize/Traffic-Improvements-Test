@@ -72,6 +72,47 @@ function M.turnAhead(path, idx, positions, graph, lookM)
   return nil
 end
 
+-- Pure-ish: the first U-turn on path from index idx on, within lookM: the heading from the way into a junction to the
+-- way UTURN_SPAN_M on along the path turned more than UTURN_DEG. -> distance (m), degrees | nil.
+M.UTURN_DEG = 120
+M.UTURN_SPAN_M = 40
+function M.uturnAhead(path, idx, positions, graph, lookM)
+  if not (path and idx and positions[path[idx]]) then return nil end
+  local dist = 0
+  local cosMax = math.cos(math.rad(M.UTURN_DEG))
+  for j = idx, #path - 1 do
+    if j > idx then
+      local a, b = positions[path[j - 1]], positions[path[j]]
+      if not (a and b) then return nil end
+      dist = dist + math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+    end
+    if dist > lookM then return nil end
+    if j > 1 and degree(graph, path[j]) >= 3 then
+      local ix, iy = wayAt(path, j, positions, true)
+      -- the way out over the span: from the junction to the path node UTURN_SPAN_M on (or the last one)
+      local p, run, k = positions[path[j]], 0, j
+      while path[k + 1] and positions[path[k + 1]] and run < M.UTURN_SPAN_M do
+        local q0, q1 = positions[path[k]], positions[path[k + 1]]
+        run = run + math.sqrt((q1.x - q0.x) ^ 2 + (q1.y - q0.y) ^ 2)
+        k = k + 1
+      end
+      local q = positions[path[k]]
+      if ix and q and k > j then
+        local dx, dy = q.x - p.x, q.y - p.y
+        local l = math.sqrt(dx * dx + dy * dy)
+        local ox, oy = wayAt(path, j, positions, false)
+        local far = l > 1 and (ix * dx + iy * dy) / l < cosMax
+        local sharp = ox and (ix * ox + iy * oy) < math.cos(math.rad(100))
+        if far or sharp then
+          local c = l > 1 and math.max(-1, math.min(1, (ix * dx + iy * dy) / l)) or -1
+          return dist, math.deg(math.acos(c))
+        end
+      end
+    end
+  end
+  return nil
+end
+
 -- Pure: the lane (1 = leftmost) for turn in laneConfig ('+' its way, '-' the other): the rightmost '+' for a right
 -- turn, the leftmost for a left one; nil with fewer than two '+' lanes.
 function M.pickLane(laneConfig, turn)
@@ -173,15 +214,18 @@ M._laneBusy = laneBusy
 -- natural continuation ai.lua plans a lane change (route.laneChanges) up to 600 m ahead at speed and looks at the target
 -- lane only within 100 m of the fork and only from 1.2 car lengths behind: a car coming up fast behind in that lane, or
 -- one beside us further from the fork, is not seen. While one is there the lane change waits (its side set to 0, given
--- back once the lane is clear). Within GUARD_EXIT_M of the fork it is given back anyway: the stock check then either
--- sees the car and takes the other road, or changes lanes as it would have.
+-- back once the lane is clear). Still taken within GUARD_EXIT_M of the fork: the car plans a new route from where it
+-- is (revGuard.replan) instead of changing lanes late. (First version gave it back to the stock check there: a Roamer
+-- held from moving left for the player braked for its left turn in the right lane, then moved over at 40 km/h 60 m
+-- before the turn into a VAZ coming up in that lane, which the stock check, 1.2 car lengths back, did not see; in game
+-- 2026-12-10, AH7 Uzbekistan.)
 M.GUARD_ON = true
 M.GUARD_BEHIND_S = 3.0      -- a car closing from behind this many seconds back keeps the lane closed
 M.GUARD_BEHIND_M = 4        -- and always this much behind our rear
 M.GUARD_AHEAD_M = 6         -- ahead of our front
 M.GUARD_LAT_MIN, M.GUARD_LAT_MAX = 1.2, 6.5
 M.GUARD_EXIT_M = 60
-M.guard = { holds = 0, frees = 0, exits = 0 }
+M.guard = { holds = 0, frees = 0, replans = 0, noReplan = 0 }
 
 -- Pure: the first object in the target lane (side +1 right, -1 left) of a car at pos heading dir moving at vel,
 -- length len; objects {id = {pos, vel, dirVec}}. Returns id, along (m, + ahead), closing (m/s, + when it is faster).
@@ -225,9 +269,21 @@ function M.guardLaneChange(r)
   local ex = md and md.positions and r.path and md.positions[r.path[lc.pathIdx or 0] or '']
   local nearExit = ex and ((ex.x - pos.x) ^ 2 + (ex.y - pos.y) ^ 2) < M.GUARD_EXIT_M ^ 2
   M.len = M.len or (obj.getInitialLength and obj:getInitialLength()) or 4.6
-  local id, along, closing
-  if not nearExit then id, along, closing = M.sideBusy(pos, dir, vel, M.len, side, mapmgr.getObjects() or {}, objectId) end
-  if id then
+  local id, along, closing = M.sideBusy(pos, dir, vel, M.len, side, mapmgr.getObjects() or {}, objectId)
+  if id and nearExit then
+    -- the lane never came free before the fork: a new route from here, not a late lane change
+    if not lc.tdsReplan then
+      lc.tdsReplan = true
+      lc.tdsSide, lc.side = lc.tdsSide or side, 0
+      local rg = rawget(_G, 'trafficDriverStyles_revGuard')
+      local okR, did = false, false
+      if rg and type(rg.replan) == 'function' then okR, did = pcall(rg.replan) end
+      if okR and did then M.guard.replans = M.guard.replans + 1 else M.guard.noReplan = M.guard.noReplan + 1 end
+      obj:queueGameEngineLua(string.format(
+        'if trafficDriverStyles and trafficDriverStyles.onLaneHold then trafficDriverStyles.onLaneHold(%d, %d, %d, %.1f, %.1f, %s) end',
+        objectId or obj:getId(), tonumber(id) or -1, side, along or 0, closing or 0, (okR and did) and '"replan"' or '"noReplan"'))
+    end
+  elseif id then
     if not lc.tdsSide then
       lc.tdsSide, lc.side = side, 0
       M.guard.holds = M.guard.holds + 1
@@ -235,10 +291,41 @@ function M.guardLaneChange(r)
         'if trafficDriverStyles and trafficDriverStyles.onLaneHold then trafficDriverStyles.onLaneHold(%d, %d, %d, %.1f, %.1f) end',
         objectId or obj:getId(), tonumber(id) or -1, side, along or 0, closing or 0))
     end
-  elseif lc.tdsSide then
+  elseif lc.tdsSide and not lc.tdsReplan then
     lc.side, lc.tdsSide = lc.tdsSide, nil
-    if nearExit then M.guard.exits = M.guard.exits + 1 else M.guard.frees = M.guard.frees + 1 end
+    M.guard.frees = M.guard.frees + 1
   end
+end
+
+-- No U-turns off a fast road (2026-12-10, AH7 Uzbekistan: BeamNG.Earth's graph has crossings through the median of a
+-- 100 km/h road; a traffic car routed through one braked from 100 to 15 km/h on the road and moved into the fast lane
+-- in front of the player, who hit it). A route with a U-turn within UTURN_LOOK_M while the road ahead is a fast one
+-- (UTURN_FAST_MS) is planned again from where the car is (revGuard.replan, at most every UTURN_EVERY_S).
+M.UTURN_LOOK_M = 400
+M.UTURN_FAST_MS = 19          -- about 70 km/h
+M.UTURN_EVERY_S = 2
+M.uturns = { replans = 0, seen = 0 }
+local uturnAt = -1e9
+function M.avoidUturn(r)
+  local plan, path = r.plan, r.path
+  local md = mapmgr.mapData
+  local p2 = plan and plan[2]
+  if not (p2 and p2.pathidx and path and md and md.positions and md.graph) then return end
+  local lim = tonumber(p2.roadSpeedLimit) or 0
+  if lim < M.UTURN_FAST_MS then return end
+  local d, deg = M.uturnAhead(path, p2.pathidx, md.positions, md.graph, M.UTURN_LOOK_M)
+  if not d then return end
+  M.uturns.seen = M.uturns.seen + 1
+  local now = os.clock()
+  if now - uturnAt < M.UTURN_EVERY_S then return end
+  uturnAt = now
+  local rg = rawget(_G, 'trafficDriverStyles_revGuard')
+  local okR, did = false, false
+  if rg and type(rg.replan) == 'function' then okR, did = pcall(rg.replan) end
+  if okR and did then M.uturns.replans = M.uturns.replans + 1 end
+  obj:queueGameEngineLua(string.format(
+    'if trafficDriverStyles and trafficDriverStyles.onUturnAhead then trafficDriverStyles.onUturnAhead(%d, %.0f, %.0f, %.1f, %s) end',
+    objectId or obj:getId(), d, deg or 0, lim, tostring(okR and did == true)))
 end
 
 -- After each AI frame: the plan nodes ahead (MIN_M off the car at least, or MIN_S at its speed, so no swerve) put in
@@ -254,6 +341,8 @@ function M.apply()
   if r then
     local okG, errG = pcall(M.guardLaneChange, r)
     if not okG then M.guardErr = errG end
+    local okU, errU = pcall(M.avoidUturn, r)
+    if not okU then M.uturnErr = errU end
   end
   local plan, path = r and r.plan, r and r.path
   local md = mapmgr.mapData

@@ -220,11 +220,59 @@ do
   objects[2] = o(-3.6, 40, 25)
   TL.guardLaneChange(r)
   check('guard: given back once clear', lc.side == -1 and lc.tdsSide == nil, lc.side)
+  -- still taken at the fork: a new route, no late lane change
+  local replans = 0
+  trafficDriverStyles_revGuard = { replan = function() replans = replans + 1 return true end }
   objects[2] = o(-3.6, -2, 25)
   positions.far = P(0, 40)
   TL.guardLaneChange(r)
-  check('guard: near the fork the stock check decides', lc.side == -1, lc.side)
+  check('guard: taken at the fork: no lane change', lc.side == 0, lc.side)
+  check('guard: taken at the fork: a new route', replans == 1 and TL.guard.replans == 1, replans)
+  check('guard: reported as a replan', sent and sent:find('"replan"', 1, true), sent)
+  TL.guardLaneChange(r)
+  check('guard: once per lane change', replans == 1, replans)
+  objects[2] = o(-3.6, 40, 25)
+  TL.guardLaneChange(r)
+  check('guard: not given back after the replan', lc.side == 0, lc.side)
+  -- free at the fork: the stock lane change
+  local lc2 = { pathIdx = 2, side = 1 }
+  objects[2] = nil
+  TL.guardLaneChange({ path = { 's', 'far' }, laneChanges = { lc2 } })
+  check('guard: free at the fork: left alone', lc2.side == 1 and replans == 1, lc2.side)
+  trafficDriverStyles_revGuard = nil
   check('guard: one hold', TL.guard.holds == 1, TL.guard.holds)
+end
+
+-- U-turns off a fast road: a crossing through the median (BeamNG.Earth, AH7 2026-12-10) is not driven
+do
+  local pos = { s = P(0, 0), a = P(0, 50), j = P(0, 100), n = P(0, 160), w = P(-60, 100), u1 = P(-5, 96), u2 = P(-10, 60),
+    u3 = P(-10, 0) }
+  local g = { s = { a = 1 }, a = { s = 1, j = 1 }, j = { a = 1, n = 1, w = 1, u1 = 1 }, n = { j = 1 }, w = { j = 1 },
+    u1 = { j = 1, u2 = 1 }, u2 = { u1 = 1, u3 = 1 }, u3 = { u2 = 1 } }
+  local d, deg = TL.uturnAhead({ 's', 'a', 'j', 'u1', 'u2', 'u3' }, 1, pos, g, 400)
+  check('uturn: the crossing through the median found', d and math.abs(d - 100) < 1 and deg > 150, tostring(d) .. ' ' .. tostring(deg))
+  check('uturn: a left turn is not one', TL.uturnAhead({ 's', 'a', 'j', 'w' }, 1, pos, g, 400) == nil)
+  check('uturn: straight on is not one', TL.uturnAhead({ 's', 'a', 'j', 'n' }, 1, pos, g, 400) == nil)
+  check('uturn: past the look-ahead: none', TL.uturnAhead({ 's', 'a', 'j', 'u1', 'u2', 'u3' }, 1, pos, g, 60) == nil)
+
+  local replans = 0
+  trafficDriverStyles_revGuard = { replan = function() replans = replans + 1 return true end }
+  local sentU
+  obj.queueGameEngineLua = function(_, s2) sentU = s2 end
+  local savedMd = mapmgr.mapData
+  mapmgr.mapData = { positions = pos, graph = g }
+  local fast = { path = { 's', 'a', 'j', 'u1', 'u2', 'u3' }, plan = { {}, { pathidx = 1, roadSpeedLimit = 27.8 } } }
+  TL.avoidUturn(fast)
+  check('uturn: on a 100 km/h road the route is planned again', replans == 1 and sentU and sentU:find('onUturnAhead', 1, true), sentU)
+  TL.avoidUturn(fast)
+  check('uturn: not again at once', replans == 1, replans)
+  local slow = { path = fast.path, plan = { {}, { pathidx = 1, roadSpeedLimit = 13.9 } } }
+  TL.UTURN_EVERY_S = -1
+  TL.avoidUturn(slow)
+  check('uturn: on a 50 km/h street it stays', replans == 1, replans)
+  TL.UTURN_EVERY_S = 2
+  mapmgr.mapData = savedMd
+  trafficDriverStyles_revGuard = nil
 end
 
 print(pass .. ' passed, ' .. fail .. ' failed')

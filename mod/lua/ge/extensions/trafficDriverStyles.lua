@@ -678,7 +678,44 @@ local function bendAhead(nodes, pos, n1, n2, dist)
 end
 M._bendAhead = bendAhead     -- (tests)
 
--- The speed of the slowest traffic car in the same lane ahead of car id within m (nil: none).
+-- The cars a launch must not run into, at their live place and speed: the traffic data's position can lag behind the
+-- car (hwTraffic's hand-over sets it once; the car drove on, a car 20 m ahead counted as behind and the one launched
+-- to 115 km/h ran into it and turned it across the road, in game 2026-12-10), and the player, hwTraffic's soft bodies
+-- and other mods' cars are not in it at all. -> { {pos, speed, data = traffic data entry or nil} }
+-- (a field, not a local: the chunk is at its 200 locals)
+function M._liveCars(data, id)
+  local out = {}
+  local okE = be and type(be.getObjectCount) == 'function' and type(be.getObject) == 'function'
+  if okE then
+    local okN, n = pcall(be.getObjectCount, be)
+    if not okN or type(n) ~= 'number' then okE = false
+    else
+      for i = 0, n - 1 do
+        local ob = be:getObject(i)
+        local okI, oid = pcall(function() return ob:getId() end)
+        if okI and oid and oid ~= id then
+          local okA, act = pcall(function() return ob:getActive() end)
+          local okP, p = pcall(function() return ob:getPosition() end)
+          local okV, vel = pcall(function() return ob:getVelocity() end)
+          if okP and p and (not okA or act ~= false) then
+            local sp = okV and vel and math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) or tonumber(data[oid] and data[oid].speed) or 0
+            out[#out + 1] = { pos = p, speed = sp, data = data[oid] }
+          end
+        end
+      end
+    end
+  end
+  if not okE then
+    for oid, o in pairs(data) do
+      local p = oid ~= id and (o.pos or (o.tracking and o.tracking.pos)) or nil
+      if p then out[#out + 1] = { pos = p, speed = tonumber(o.speed) or 0, data = o } end
+    end
+  end
+  return out
+end
+
+-- The speed of the slowest car in the same lane ahead of car id within m (nil: none). A traffic car up to 4 m to the
+-- side (its lane or half the next), any other vehicle up to 2.5 m (its lane: not a car parked at the kerb).
 local function carAhead(data, id, tr, m)
   if not (tr and tr.pos and tr.dirVec) then return nil end
   local fx, fy = tr.dirVec.x, tr.dirVec.y
@@ -686,19 +723,17 @@ local function carAhead(data, id, tr, m)
   if fl < 0.01 then return nil end
   fx, fy = fx / fl, fy / fl
   local slowest = nil
-  for oid, o in pairs(data) do
-    local p = oid ~= id and (o.pos or (o.tracking and o.tracking.pos)) or nil
-    if p then
-      local rx, ry = p.x - tr.pos.x, p.y - tr.pos.y
-      local along, side = rx * fx + ry * fy, math.abs(rx * fy - ry * fx)
-      if along > 0 and along <= m and side <= 4 then
-        local sp = tonumber(o.speed) or 0
-        if not slowest or sp < slowest then slowest = sp end
-      end
+  for _, o in ipairs(M._liveCars(data, id)) do
+    local p = o.pos
+    local rx, ry = p.x - tr.pos.x, p.y - tr.pos.y
+    local along, side = rx * fx + ry * fy, math.abs(rx * fy - ry * fx)
+    if along > 0 and along <= m and side <= (o.data and 4 or 2.5) then
+      if not slowest or o.speed < slowest then slowest = o.speed end
     end
   end
   return slowest
 end
+M._carAhead = carAhead       -- (tests)
 
 -- The fastest car coming up behind in its lane that reaches it within S.FLEE_S (closing): its speed | nil. A car put
 -- back on a road right in front of one just launched there: the one behind hit it 0.6 s later, still standing (in game
@@ -3416,17 +3451,26 @@ function M.getSigHooks() return sigHooks end
 
 -- A car's route lane change held while the target lane was taken (in the car: turnLanes.lua guardLaneChange)
 M._laneHolds = { n = 0, player = 0 }   -- (a field: the chunk is at its 200 locals)
-function M.onLaneHold(id, by, side, along, closing)
+function M.onLaneHold(id, by, side, along, closing, what)
   local laneHolds = M._laneHolds
   laneHolds.n = laneHolds.n + 1
   local pv = be and be.getPlayerVehicle and be:getPlayerVehicle(0)
   local isPlayer = pv and pv:getId() == by or false
   if isPlayer then laneHolds.player = laneHolds.player + 1 end
   if st.log then
-    pcall(LOG.note, id, 'laneHold', { by = by, player = isPlayer or nil, side = side, along = along, closing = closing })
+    pcall(LOG.note, id, what and 'laneReplan' or 'laneHold', { by = by, player = isPlayer or nil, side = side, along = along,
+      closing = closing, did = what })
   end
 end
 function M.getLaneHolds() return M._laneHolds end
+
+-- A car's route with a U-turn off a fast road, planned again (in the car: turnLanes.lua avoidUturn)
+M._uturns = { n = 0, replans = 0 }
+function M.onUturnAhead(id, dist, deg, lim, replanned)
+  M._uturns.n = M._uturns.n + 1
+  if replanned then M._uturns.replans = M._uturns.replans + 1 end
+  if st.log then pcall(LOG.note, id, 'uturnAhead', { dist = dist, deg = deg, limKmh = math.floor((lim or 0) * 3.6), replan = replanned }) end
+end
 
 -- A car's gearbox put back into arcade or its worn synchros mended (in the car: launchGear.lua watch)
 local gearFixes = { arcade = 0, mend = 0 }

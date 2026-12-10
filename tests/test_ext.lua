@@ -2200,6 +2200,32 @@ check('unload: the guest helpers out', M.api.guests()[7002] == nil
   and table.concat(cmds[7002] or {}, '\n'):find('trafficDriverStyles_revGuard', 1, true) ~= nil)
 check('unload: earth speeding back on', earth.ON == true)
 check('unload: earth overtaking back on', ovt.enabled == true)
+-- the car ahead of a launch at its live place: hwTraffic's hand-over left its traffic data position behind (a car 20 m
+-- ahead counted as behind: launched to 115 km/h into it, in game 2026-12-10); the player and soft bodies count too
+do
+  local function veh(id, x, y, vx, active)
+    return { getId = function() return id end, getActive = function() return active ~= false end,
+      getPosition = function() return { x = x, y = y, z = 0 } end, getVelocity = function() return { x = vx, y = 0, z = 0 } end }
+  end
+  local objs = { veh(1, 0, 0, 25), veh(2, 20, 0, 18), veh(3, 60, 1, 30), veh(4, 30, 3.5, 0), veh(5, 15, 0, 0, false) }
+  local oc, og = be.getObjectCount, be.getObject
+  be.getObjectCount = function() return #objs end
+  be.getObject = function(_, i) return objs[i + 1] end
+  local tr = { pos = { x = 0, y = 0, z = 0 }, dirVec = { x = 1, y = 0, z = 0 } }
+  -- car 2 is in the traffic data at its stale place, 30 m behind
+  local tdata = { [1] = { pos = { x = 0, y = 0 }, speed = 25 }, [2] = { pos = { x = -30, y = 0 }, speed = 28 } }
+  local a = M._carAhead(tdata, 1, tr, 120)
+  check('launch: the car ahead at its live place and speed', a and math.abs(a - 18) < 0.01, a)
+  objs[2] = veh(2, -10, 0, 18)
+  a = M._carAhead(tdata, 1, tr, 120)
+  check('launch: a vehicle not in the data (player, soft body) in the lane counts', a and math.abs(a - 30) < 0.01, a)
+  objs[3] = veh(3, 60, 3.2, 30)
+  check('launch: a car parked at the kerb (not traffic, 3.5 m over) does not count; an inactive one neither',
+    M._carAhead(tdata, 1, tr, 120) == nil)
+  be.getObjectCount, be.getObject = oc, og
+  check('launch: no engine list: the traffic data as before', math.abs((M._carAhead({ [2] = { pos = { x = 20, y = 0 }, speed = 9 } }, 1, tr, 120) or 0) - 9) < 0.01)
+end
+
 check('unload: earth tuning undone', ng.HALO_M == 0 and ng.RESPAWN_M == ngOwnRespawn)
 check('unload: Earth\'s seam pass its own again, its graph applied again', ng.compactShortEdges == ngOwnCompact and ng.reloads == 2)
 
