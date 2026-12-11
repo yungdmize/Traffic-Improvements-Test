@@ -465,6 +465,76 @@ local function laneFinalize(pos, dir, n1, n2, options, ...)
   end
   return p2, d2, r3, r4
 end
+-- ... and the spot itself (trafficUtils.findSafeSpawnPoint, before the lane is picked, any road): never where a car
+-- coming up gets within LN.SPAWN_CLOSE_S, by its live place and speed, or for a car launched in the last
+-- SPAWN_LAUNCH_S by its launch target. 2026-12-11, P-176 (one lane each way, where the lane spot above does not look):
+-- a Renault set down standing 29 m in front of an Alfa respawned and launched to 115 km/h 0.3 s before, still
+-- standing then; the game's own check saw it at 0 km/h, the Alfa ran into it 1.5 s later. A spot taken is looked for
+-- again SPAWN_STEP_M further on, up to SPAWN_TRIES times (the game's search goes along the road from the same start).
+M.SPAWN_LAUNCH_S = 3
+M.SPAWN_LAT_M = 6
+M.SPAWN_TRIES = 4
+M.SPAWN_STEP_M = 80
+M.spawnHeld = { n = 0, moved = 0 }
+-- -> id, along, speed of a car that gets to (px, py) too soon, or nil
+function M._spawnDanger(px, py, list)
+  local n = list and #list or (be and be.getObjectCount and be:getObjectCount()) or 0
+  for i = 1, n do
+    local o = list and list[i] or be:getObject(i - 1)
+    if o and (not o.getActive or o:getActive()) then
+      local id = o:getId()
+      local p, v, d = o:getPosition(), o:getVelocity(), o:getDirectionVector()
+      if p and v and d then
+        local speed = math.sqrt(v.x * v.x + v.y * v.y)
+        local c = cars[id]
+        if c and c.launched and c.launchedAt and clock - c.launchedAt < M.SPAWN_LAUNCH_S then
+          speed = math.max(speed, c.launched)
+        end
+        local dl = math.sqrt(d.x * d.x + d.y * d.y)
+        if dl > 0.1 and speed > 2 then
+          local fx, fy = d.x / dl, d.y / dl
+          local rx, ry = px - p.x, py - p.y
+          local along, lat = rx * fx + ry * fy, math.abs(rx * fy - ry * fx)
+          if lat < M.SPAWN_LAT_M and along > 0 and along < LN.SPAWN_CLEAR_M + speed * LN.SPAWN_CLOSE_S then
+            return id, along, speed
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+function M._safeSpawn(startPos, startDir, minDist, maxDist, targetDist, options, ...)
+  local orig = M._origSafeSpawn
+  local sd, valid = orig(startPos, startDir, minDist, maxDist, targetDist, options, ...)
+  if not (st.on and type(sd) == 'table' and sd.pos) then return sd, valid end
+  local mn, mx, td = tonumber(minDist) or 100, tonumber(maxDist) or 500, tonumber(targetDist)
+  for k = 1, M.SPAWN_TRIES do
+    local ok, id, along, speed = pcall(M._spawnDanger, sd.pos.x, sd.pos.y)
+    if not (ok and id) then
+      if k > 1 then M.spawnHeld.moved = M.spawnHeld.moved + 1 end
+      return sd, valid
+    end
+    M.spawnHeld.n = M.spawnHeld.n + 1
+    if st.log then pcall(LOG.note, id, 'spawnAhead', { along = math.floor(along), kmh = math.floor(speed * 3.6), try = k }) end
+    local m2 = mn + M.SPAWN_STEP_M * k
+    local s2, v2 = orig(startPos, startDir, m2, math.max(mx, m2 + 50), math.max(td or 0, m2), options, ...)
+    if type(s2) == 'table' and s2.pos then sd, valid = s2, v2 end
+  end
+  return sd, valid
+end
+function M._wrapSafeSpawn(want)
+  local tu = rawget(_G, 'gameplay_traffic_trafficUtils')
+  if not tu then return end
+  if want then
+    if type(tu.findSafeSpawnPoint) == 'function' and tu.findSafeSpawnPoint ~= M._safeSpawn then
+      M._origSafeSpawn, tu.findSafeSpawnPoint = tu.findSafeSpawnPoint, M._safeSpawn
+    end
+  elseif tu.findSafeSpawnPoint == M._safeSpawn then
+    tu.findSafeSpawnPoint = M._origSafeSpawn
+  end
+end
+
 local function wrapSpawnLane(want)
   local tu = rawget(_G, 'gameplay_traffic_trafficUtils')
   if not tu then return end
@@ -1643,7 +1713,7 @@ local function tryLaunch(id, v, c, nodes, wf, data)
   if target and w2 and w2.cap then target = math.min(target, w2.cap) end
   if not target or target < 5 or (tonumber(v.speed) or 0) >= target - 2 then return true end
   send(id, launchCommand(target))
-  c.launched = target
+  c.launched, c.launchedAt = target, clock
   if st.log then pcall(LOG.note, id, 'launch', { target = math.floor(target * 36) / 10, from = math.floor((v.speed or 0) * 36) / 10,
     flee = w.flee and math.floor(w.flee * 36) / 10 or nil, soft = soft and 'bend' or nil,
     bend = soft and math.floor(bend) or nil }) end
@@ -3901,6 +3971,7 @@ function M.onUpdate(dtReal, dtSim)
   pcall(wrapStock, st.noPopOut)
   pcall(wrapPool, st.noPopOut)
   pcall(wrapSpawnLane, st.on)
+  pcall(M._wrapSafeSpawn, st.on)
   pcall(wrapSeams, st.on)
   pcall(wrapMpLocal, st.mpLocalTraffic)
   if st.cameras then
@@ -4042,6 +4113,7 @@ function M.onExtensionUnloaded()
   pcall(wrapStock, false)
   pcall(wrapPool, false)
   pcall(wrapSpawnLane, false)
+  pcall(M._wrapSafeSpawn, false)
   pcall(wrapSeams, false)
   pcall(wrapMpLocal, false)
   pcall(LOG.stop)

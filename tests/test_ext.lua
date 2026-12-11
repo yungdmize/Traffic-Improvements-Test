@@ -2240,6 +2240,37 @@ do
   core_camera = camS
 end
 
+-- a respawn spot never in front of a car coming up (P-176, 2026-12-11: a Renault set 29 m before an Alfa launched to 115)
+do
+  local function veh(id, x, y, vx)
+    return { getId = function() return id end, getActive = function() return true end,
+      getPosition = function() return { x = x, y = y, z = 0 } end, getVelocity = function() return { x = vx, y = 0, z = 0 } end,
+      getDirectionVector = function() return { x = 1, y = 0, z = 0 } end }
+  end
+  local id, along = M._spawnDanger(29, 0, { veh(5, 0, 0, 30) })
+  check('spawn: 29 m before a car at 30 m/s: taken', id == 5 and math.abs(along - 29) < 0.1, id)
+  check('spawn: 29 m before a standing car: free', M._spawnDanger(29, 0, { veh(5, 0, 0, 0) }) == nil)
+  check('spawn: 150 m before a car at 30 m/s: free', M._spawnDanger(150, 0, { veh(5, 0, 0, 30) }) == nil)
+  check('spawn: behind a car: free', M._spawnDanger(-20, 0, { veh(5, 0, 0, 30) }) == nil)
+  check('spawn: on a road 20 m to the side: free', M._spawnDanger(29, 20, { veh(5, 0, 0, 30) }) == nil)
+  -- the search moved on along the road: the second spot further on is taken
+  local calls = {}
+  local origS = M._origSafeSpawn
+  M._origSafeSpawn = function(_, _, minD) calls[#calls + 1] = minD; return { pos = { x = (minD or 100) - 71, y = 0 } }, true end
+  local objs = { veh(5, 0, 0, 30) }
+  local oc, og = be.getObjectCount, be.getObject
+  be.getObjectCount = function() return #objs end
+  be.getObject = function(_, i) return objs[i + 1] end
+  local sd = M._safeSpawn(nil, nil, 100, 500, nil, {})
+  check('spawn: the spot in front of the car moved on', sd and sd.pos.x > 105 and #calls == 2, sd and sd.pos.x)
+  objs = {}
+  calls = {}
+  sd = M._safeSpawn(nil, nil, 100, 500, nil, {})
+  check('spawn: nobody coming: the game\'s own spot', sd.pos.x == 29 and #calls == 1)
+  be.getObjectCount, be.getObject = oc, og
+  M._origSafeSpawn = origS
+end
+
 check('unload: earth tuning undone', ng.HALO_M == 0 and ng.RESPAWN_M == ngOwnRespawn)
 check('unload: Earth\'s seam pass its own again, its graph applied again', ng.compactShortEdges == ngOwnCompact and ng.reloads == 2)
 
