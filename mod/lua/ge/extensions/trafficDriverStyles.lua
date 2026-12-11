@@ -3466,6 +3466,19 @@ function M.getLaneHolds() return M._laneHolds end
 
 -- A car's route with a U-turn off a fast road, planned again (in the car: turnLanes.lua avoidUturn)
 M._uturns = { n = 0, replans = 0 }
+-- A mod car sent off one of hwTraffic's highways goes behind the camera, not ahead. The game's forceTeleport puts a
+-- car 100-500 m ahead of the camera by default: on a highway that is the player's own road, and a mod car starts from
+-- standing (no launch, MC.NO_LAUNCH): 2026-12-11, AH7 Uzbekistan, an SLS AMG set down 190 m ahead in his lane crawled
+-- at 20-40 km/h for 10 s, a Mini overtaking him at 112 km/h braked for it and moved over 9 m in front of him.
+function M._sendBehind(gt, id)
+  local tp = (gt.forceTeleport == guardedTeleport and origTeleport) or gt.forceTeleport
+  local cam = rawget(_G, 'core_camera')
+  local okP, pos = pcall(function() return cam and cam.getPosition() end)
+  local okF, fwd = pcall(function() return cam and cam.getForward() end)
+  if okP and okF and pos and fwd then return tp(id, pos, vec3(-fwd.x, -fwd.y, -fwd.z)) end
+  return tp(id)
+end
+
 function M.onUturnAhead(id, dist, deg, lim, replanned)
   M._uturns.n = M._uturns.n + 1
   if replanned then M._uturns.replans = M._uturns.replans + 1 end
@@ -3687,7 +3700,7 @@ local function modCarsUpdate()
             local okS, seen = pcall(seenByCamera, id)
             if not (okS and seen) then
               m.hwMoves, m.hwMoveAt = (m.hwMoves or 0) + 1, clock + MC.HW_MOVE_S
-              pcall((gt.forceTeleport == guardedTeleport and origTeleport) or gt.forceTeleport, id)
+              pcall(M._sendBehind, gt, id)
               if st.log then pcall(LOG.note, id, 'modCarOffHw', { model = m.model, n = m.hwMoves }) end
             end
           end

@@ -223,6 +223,10 @@ M.GUARD_ON = true
 M.GUARD_BEHIND_S = 3.0      -- a car closing from behind this many seconds back keeps the lane closed
 M.GUARD_BEHIND_M = 4        -- and always this much behind our rear
 M.GUARD_AHEAD_M = 6         -- ahead of our front
+-- ... and a car behind in that lane keeps it closed until it is GUARD_GAP_S of its own speed back: 2026-12-11, a Mini
+-- held from moving in front of the player (22 m/s, the Mini faster) was let go once he was 8.6 m behind, moved over 9 m
+-- in front of him braking for a slow car, and he ran into it.
+M.GUARD_GAP_S = 1.0
 M.GUARD_LAT_MIN, M.GUARD_LAT_MAX = 1.2, 6.5
 M.GUARD_EXIT_M = 60
 M.guard = { holds = 0, frees = 0, replans = 0, noReplan = 0 }
@@ -248,7 +252,7 @@ function M.sideBusy(pos, dir, vel, len, side, objects, selfId)
         local along = ox * dx + oy * dy
         local ovA = v.vel and (v.vel.x * dx + v.vel.y * dy) or evA
         local closing = ovA - evA
-        local behind = len + M.GUARD_BEHIND_M + math.max(0, closing) * M.GUARD_BEHIND_S
+        local behind = len + M.GUARD_BEHIND_M + math.max(0, closing) * M.GUARD_BEHIND_S + math.max(0, ovA) * M.GUARD_GAP_S
         local ahead = len + M.GUARD_AHEAD_M + math.max(0, -closing)
         if along > -behind and along < ahead then return id, along, closing end
       end

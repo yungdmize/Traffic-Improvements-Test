@@ -2226,6 +2226,20 @@ do
   check('launch: no engine list: the traffic data as before', math.abs((M._carAhead({ [2] = { pos = { x = 20, y = 0 }, speed = 9 } }, 1, tr, 120) or 0) - 9) < 0.01)
 end
 
+-- a mod car sent off hwTraffic's highway goes behind the camera, not onto the player's road ahead (2026-12-11)
+do
+  local got
+  local gtS = { forceTeleport = function(id, pos, dir) got = { id = id, pos = pos, dir = dir } end }
+  local camS = rawget(_G, 'core_camera')
+  core_camera = { getPosition = function() return vec3(1, 2, 3) end, getForward = function() return vec3(0, 1, 0) end }
+  M._sendBehind(gtS, 7)
+  check('mod car off hw: sent behind the camera', got and got.id == 7 and got.dir and got.dir.y < 0 and got.pos.x == 1, got and got.dir)
+  core_camera = nil
+  M._sendBehind(gtS, 8)
+  check('mod car off hw: no camera: the game\'s own place', got.id == 8 and got.dir == nil)
+  core_camera = camS
+end
+
 check('unload: earth tuning undone', ng.HALO_M == 0 and ng.RESPAWN_M == ngOwnRespawn)
 check('unload: Earth\'s seam pass its own again, its graph applied again', ng.compactShortEdges == ngOwnCompact and ng.reloads == 2)
 
