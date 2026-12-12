@@ -633,10 +633,29 @@ end
 -- after the last one: the car in the right lane beside the player was 14-35 m behind it at its speed, inside the 30 m
 -- a move needs behind. Now the cue lasts 10 s, the car moving over as soon as there is room, and it goes in front of one
 -- YIELD_CLEAR_BACK_M behind in that lane, more when that one is faster, as a reckless one cuts in.)
-L.YIELD_CUE_S = 10
-L.YIELD_BACK_M = 70
+-- (More willing, the user 2026-12-12 "make them get out of the lane more readily": in his drive most flashes were
+-- turned down for a bend (over MOVE_STRAIGHT_DEG, 8 deg) or the outer lane busy, which counted any car up to
+-- KEEP_CLEAR_AHEAD_M (60 m) ahead in it. A yield now takes a bend up to YIELD_STRAIGHT_DEG and needs the outer lane
+-- clear only YIELD_CLEAR_AHEAD_M ahead (it follows a slower car there), and a cue counts YIELD_CUE_S.)
+L.YIELD_CUE_S = 15
+L.YIELD_BACK_M = 90
 L.YIELD_STAY_S = 20
-L.YIELD_CLEAR_BACK_M = 12
+L.YIELD_CLEAR_BACK_M = 8
+L.YIELD_CLEAR_AHEAD_M = 20
+L.YIELD_STRAIGHT_DEG = 20
+-- Pure: the player behind in lane i (by the lane nearest it, not within a tolerance), going our way, and lane i not the
+-- outer lane (the user, 2026-12-12: flashing from the right lane, cars moved over into his lane in front of him; a car
+-- yields only to one coming up in the inner lane(s)) -> the player | nil
+function L.playerBehindIn(f, others, i, back, leftHand)
+  if not L.outerOf(f, i, leftHand) then return nil end
+  for _, o in ipairs(others) do
+    if o.player and o.ahead < 0 and -o.ahead <= back and (o.v or 0) > L.MIN_MS * 0.5 then
+      local k = math.floor((o.lat + f.r) / f.w) + 1
+      if k == i then return o end
+    end
+  end
+  return nil
+end
 -- Pure: the player behind in lane i within back m -> the player | nil
 function L.playerBehind(f, others, i, back)
   local c = L.center(f, i)

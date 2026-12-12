@@ -251,5 +251,20 @@ check('crawl: ... but not a crawl round a stopped car (CRAWL_AHEAD_M)', L.laneCl
 check('crawl: one 10 m up is still in the way', L.laneClear(fs, { { ahead = 10, lat = 1.75, v = 9 } }, 2, 2, 20, 50, true) == false)
 check('crawl: one standing up there still blocks', L.laneClear(fs, { { ahead = 25, lat = 1.75, v = 3 } }, 2, 2, 20, 50, true) == false)
 
+-- a car yields to the player flashing only when he is behind in its own lane and that lane is not the outer one
+do
+  local g = L.frame('++', -1.75, 3.5)          -- the car in the left lane (1)
+  local pl = function(lat, ahead, v) return { { player = true, lat = lat, ahead = ahead or -30, v = v or 30 } } end
+  check('yield cue: player behind in the left lane', L.playerBehindIn(g, pl(-1.75), 1, 90, false) ~= nil)
+  check('yield cue: player in the right lane, no', L.playerBehindIn(g, pl(1.75), 1, 90, false) == nil)
+  check('yield cue: player 1 m over the line into the right lane, no', L.playerBehindIn(g, pl(1.0), 1, 90, false) == nil)
+  check('yield cue: player off centre in the left lane, yes', L.playerBehindIn(g, pl(-0.3), 1, 90, false) ~= nil)
+  check('yield cue: the car in the right lane (the outer one), never', L.playerBehindIn(g, pl(1.75), 2, 90, false) == nil)
+  check('yield cue: too far back, no', L.playerBehindIn(g, pl(-1.75, -120), 1, 90, false) == nil)
+  check('yield cue: player standing, no', L.playerBehindIn(g, pl(-1.75, -30, 0), 1, 90, false) == nil)
+  check('yield cue: left-hand traffic, the right lane is the inner one', L.playerBehindIn(g, pl(1.75), 2, 90, true) ~= nil
+    and L.playerBehindIn(g, pl(-1.75), 1, 90, true) == nil)
+end
+
 print(string.format('%d passed, %d failed', passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -1461,14 +1461,14 @@ local function laneControl(id, v, c, tr, nodes, objs, leftHand, limit)
   if fc and fc.at > cueAt and clock - fc.at <= LN.YIELD_CUE_S then cueAt, cueBy = fc.at, fc.by end
   if st.lanes and clock - cueAt <= LN.YIELD_CUE_S and (c.yieldedFor or -1e9) < cueAt and not (mv and clock < mv.untilT)
       and myV >= LN.MIN_MS then
-    local pl = cueBy and M._carBehind(f, others, f.idx, cueBy, LN.YIELD_BACK_M) or (not cueBy and LN.playerBehind(f, others, f.idx, LN.YIELD_BACK_M)) or nil
+    local pl = cueBy and M._carBehind(f, others, f.idx, cueBy, LN.YIELD_BACK_M) or (not cueBy and LN.playerBehindIn(f, others, f.idx, LN.YIELD_BACK_M, leftHand)) or nil
     local out = pl and LN.outerOf(f, f.idx, leftHand)
     local why = (pl and not out) and 'no lane to the right' or nil
     if out then
       local b = bendAhead(nodes, tr.pos, tr.n1, tr.n2, LN.moveLook(myV))
-      if not (b and b <= LN.MOVE_STRAIGHT_DEG) then
+      if not (b and b <= LN.YIELD_STRAIGHT_DEG) then
         why = 'bend'
-      elseif not LN.laneClear(f, others, out, myV, LN.YIELD_CLEAR_BACK_M, LN.KEEP_CLEAR_AHEAD_M) then
+      elseif not LN.laneClear(f, others, out, myV, LN.YIELD_CLEAR_BACK_M, LN.YIELD_CLEAR_AHEAD_M) then
         why = 'lane busy'
       elseif recentMoveNear(tr.pos, out) then
         why = 'a move there just now'
