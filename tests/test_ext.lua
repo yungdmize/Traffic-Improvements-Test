@@ -2295,6 +2295,16 @@ do
   M.onTrafficSignalsReset()
   local pA2 = (1010 + M._sigOffset('bne_n1', 50)) % 50
   check('signals: carried on after the next apply', a.currStep == M._sigStepAt(a.timelineTimes, pA2), a.currStep)
+  -- the cycle's length changed at an apply (the junction's roads clipped otherwise): the same step, as long into it
+  a.currStep = 0
+  M.sigClock = 1013
+  local q = (M._sigRec['bne_n1'].p + 3) % 50
+  local kq = M._sigStepAt(a.timelineTimes, q)
+  local into = q - a.timelineTimes[kq]
+  a.totalDuration, a.timelineTimes = 80, { 0, 35, 38, 40, 75, 78 }
+  M.onTrafficSignalsReset()
+  local intoNew = M._sigRec['bne_n1'].p - a.timelineTimes[kq]
+  check('signals: a new cycle length keeps the step', a.currStep == kq and math.abs(intoNew - math.min(into, (a.timelineTimes[kq + 1] or 80) - a.timelineTimes[kq] - 0.05)) < 1e-6, a.currStep .. ' ' .. kq)
   check('signals: step lookup', M._sigStepAt({ 0, 20, 23 }, 0) == 1 and M._sigStepAt({ 0, 20, 23 }, 21) == 2
     and M._sigStepAt({ 0, 20, 23 }, 49) == 3)
   st.on = false
@@ -2302,6 +2312,43 @@ do
   check('signals: styles off, left alone', M.onTrafficSignalsReset() == 0 and a.currStep == 0)
   st.on = onWas
   core_trafficSignals = oldTs
+end
+
+-- headlights lost by the game's refresh switched on again; high beams flashed to be let by
+do
+  local sent = {}
+  local og = getObjectByID
+  getObjectByID = function(id) return { queueLuaCommand = function(_, cmd) sent[#sent + 1] = { id, cmd } end } end
+  M.lightsAt = -1e9
+  local n = M._lightsWatch({
+    [1] = { state = 'active', headlights = true, queuedFuncs = {} },
+    [2] = { state = 'active', headlights = true, queuedFuncs = { headlights = { timer = 2 } } },
+    [3] = { state = 'active', headlights = false, queuedFuncs = {} },
+    [4] = { state = 'fadeOut', headlights = true, queuedFuncs = {} } })
+  check('lights: the one lit with nothing waiting told again', n == 1 and sent[1][1] == 1 and sent[1][2] == M.LIGHTS_CMD, n)
+  check('lights: not again at once', M._lightsWatch({ [1] = { state = 'active', headlights = true, queuedFuncs = {} } }) == 0)
+  -- flash: inner lane (lane 1 of 1,2 in right-hand traffic), held behind a slower one
+  local f = { mine = { 1, 2 } }
+  local c = { d = { style = 'reckless' } }
+  local lead = { id = 9, v = 22 }
+  check('flash: inner lane', M._innerMost(f, 1, false) and not M._innerMost(f, 2, false) and M._innerMost(f, 2, true))
+  check('flash: not at once', M._flashWant(c, f, 1, false, lead, 25, 22, 33, 100) == false)
+  check('flash: after held 3 s', M._flashWant(c, f, 1, false, lead, 25, 22, 33, 103.5) == true)
+  check('flash: far back, no', M._flashWant({ d = { style = 'reckless' }, flashHeld = 0 }, f, 1, false, lead, 80, 22, 33, 103) == false)
+  check('flash: outer lane, no', M._flashWant({ d = { style = 'reckless' }, flashHeld = 0 }, f, 2, false, lead, 25, 22, 33, 103) == false)
+  check('flash: calm, never', M._flashWant({ d = { style = 'calm' }, flashHeld = 0 }, f, 1, false, lead, 25, 22, 33, 103) == false)
+  check('flash: lead at what it wants, no', M._flashWant({ d = { style = 'normal' }, flashHeld = 0 }, f, 1, false, { id = 9, v = 32 }, 25, 30, 33, 103) == false)
+  sent = {}
+  M.flashQ = {}
+  M._flash(7, c, 9)
+  check('flash: twice, slowly', #M.flashQ == 4 and M.flashQ[1].cmd == M.FLASH_ON and M.flashQ[4].cmd == M.FLASH_END
+    and math.abs(M.flashQ[3].t - M.flashQ[1].t - 1.0) < 1e-6)
+  check('flash: the car ahead cued', M.flashCue[9] and M.flashCue[9].by == 7)
+  check('flash: cooldown', M._flashWant(c, f, 1, false, lead, 25, 22, 33, 105) == false)
+  M._flashRun()
+  check('flash: first on sent now, the rest later', #sent == 1 and sent[1][2] == M.FLASH_ON and #M.flashQ == 3, #sent)
+  getObjectByID = og
+  M.flashQ, M.flashCue = {}, {}
 end
 
 check('unload: earth tuning undone', ng.HALO_M == 0 and ng.RESPAWN_M == ngOwnRespawn)

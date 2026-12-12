@@ -1455,9 +1455,13 @@ local function laneControl(id, v, c, tr, nodes, objs, leftHand, limit)
   end
   -- the player right behind it in its lane sounded the horn or flashed: over to the outer lane, when it is clear and the
   -- road straight; any style, cooldowns or not (LN.YIELD_*)
-  if st.lanes and clock - cue.at <= LN.YIELD_CUE_S and (c.yieldedFor or -1e9) < cue.at and not (mv and clock < mv.untilT)
+  -- (or one of ours behind it flashed its high beams at it, M._flash)
+  local cueAt, cueBy = cue.at, nil
+  local fc = M.flashCue[id]
+  if fc and fc.at > cueAt and clock - fc.at <= LN.YIELD_CUE_S then cueAt, cueBy = fc.at, fc.by end
+  if st.lanes and clock - cueAt <= LN.YIELD_CUE_S and (c.yieldedFor or -1e9) < cueAt and not (mv and clock < mv.untilT)
       and myV >= LN.MIN_MS then
-    local pl = LN.playerBehind(f, others, f.idx, LN.YIELD_BACK_M)
+    local pl = cueBy and M._carBehind(f, others, f.idx, cueBy, LN.YIELD_BACK_M) or (not cueBy and LN.playerBehind(f, others, f.idx, LN.YIELD_BACK_M)) or nil
     local out = pl and LN.outerOf(f, f.idx, leftHand)
     local why = (pl and not out) and 'no lane to the right' or nil
     if out then
@@ -1471,12 +1475,12 @@ local function laneControl(id, v, c, tr, nodes, objs, leftHand, limit)
       end
     end
     -- (why it did not move over, in the log once a cue)
-    if why and c.yieldNoFor ~= cue.at and st.log then
-      c.yieldNoFor = cue.at
-      pcall(LOG.note, id, 'yieldNo', { why = why, back = math.floor(-pl.ahead), sty = c.d.style })
+    if why and c.yieldNoFor ~= cueAt and st.log then
+      c.yieldNoFor = cueAt
+      pcall(LOG.note, id, 'yieldNo', { why = why, back = math.floor(-pl.ahead), sty = c.d.style, flashBy = cueBy })
     end
     if out and not why then
-      c.yieldedFor, c.sigPend = cue.at, nil
+      c.yieldedFor, c.sigPend = cueAt, nil
       laneShift(id, v, LN.center(f, out) - f.lat, c)
       noteMove(tr.pos, out)
       c.moving = { from = f.idx, to = out, untilT = clock + LN.MOVE_S, at = clock, plan = LN.center(f, out), planAt = clock }
@@ -1484,7 +1488,7 @@ local function laneControl(id, v, c, tr, nodes, objs, leftHand, limit)
       c.keepNext = math.max(c.keepNext or 0, clock + LN.YIELD_STAY_S)
       c.laneCd = math.max(c.laneCd or 0, clock + LN.YIELD_STAY_S)
       c.heldSince, c.slowSince = nil, nil
-      if st.log then pcall(LOG.note, id, 'yield', { from = f.idx, to = out, back = math.floor(-pl.ahead), sty = c.d.style }) end
+      if st.log then pcall(LOG.note, id, 'yield', { from = f.idx, to = out, back = math.floor(-pl.ahead), sty = c.d.style, flashBy = cueBy }) end
       return
     end
   end
@@ -1494,6 +1498,11 @@ local function laneControl(id, v, c, tr, nodes, objs, leftHand, limit)
     c.slowLeadSince = c.slowLeadSince or clock
   else
     c.slowLeadSince = nil
+  end
+  if st.lanes and M._flashWant(c, f, f.idx, leftHand, lead, gap, myV, want, clock) then
+    M._flash(id, c, lead.id)
+    if st.log then pcall(LOG.note, id, 'flash', { lead = lead.id, gap = math.floor(gap), kmh = math.floor(myV * 3.6),
+      leadKmh = math.floor(lead.v * 3.6), sty = c.d.style }) end
   end
   -- (a stopped car ahead, not a queue: gone round at any speed on a road of two lanes or more its way, LN.stoppedAhead)
   local wreck = lead ~= nil and #f.mine >= 2 and LN.stoppedAhead(f, others, f.idx, lead)
@@ -3054,11 +3063,91 @@ local function swapRobotVan(id, c)
   return true
 end
 
+-- Headlights: a traffic car the game counts as lit (its flag headlights) with no switch-on still waiting goes dark
+-- only by a lost switch: the game queues "lights on" up to 4 s later and its onRefresh (insertTraffic, a respawn
+-- or teleport) clears that queue but not the flag, so the car drove dark all night (a mod car, Audi RS5, at night on
+-- the Vurnary road, 2026-12-12: lights_state 0, headlights true, nothing queued). Every LIGHTS_EVERY_S each such car
+-- is told to switch its lights on if they are off (its own vehicle Lua checks; nothing changes for one already lit).
+M.LIGHTS_EVERY_S = 4
+M.LIGHTS_CMD = 'if (electrics.values.lights_state or 0) == 0 and not _tdsLs0 then electrics.setLightsState(1) end'
+M.lightsAt = -1e9
+function M._lightsWatch(data)
+  if clock - M.lightsAt < M.LIGHTS_EVERY_S then return 0 end
+  M.lightsAt = clock
+  local n = 0
+  for id, tv in pairs(data or {}) do
+    if type(tv) == 'table' and tv.state == 'active' and tv.headlights == true
+      and not (type(tv.queuedFuncs) == 'table' and tv.queuedFuncs.headlights) and not HW.taken(id) then
+      if send(id, M.LIGHTS_CMD) then n = n + 1 end
+    end
+  end
+  return n
+end
+
+-- High beams flashed to be let by (the user, 2026-12-12): a car held behind a slower one in the inner lane of a road
+-- of two lanes or more its way flashes twice, slowly (FLASH_ON_S on, FLASH_OFF_S off), at most every FLASH_EVERY_S;
+-- calm drivers never. The car flashed at (one of ours, FLASH_BACK_M ahead in that lane) takes it as the player's flash:
+-- over to the outer lane when it can (the yield below).
+M.FLASH_ON_S, M.FLASH_OFF_S, M.FLASH_TIMES = 0.5, 0.5, 2
+M.FLASH_EVERY_S = 15
+M.FLASH_HELD_S = 3
+M.FLASH_GAP_M = 45
+M.FLASH_MIN_MS = 8
+M.FLASH_ON = 'if _tdsLs0 == nil then _tdsLs0 = electrics.values.lights_state or 0 end electrics.setLightsState(2)'
+M.FLASH_OFF = 'electrics.setLightsState(_tdsLs0 or 0)'
+M.FLASH_END = 'electrics.setLightsState(_tdsLs0 or 0) _tdsLs0 = nil'
+M.flashQ = {}
+M.flashCue = {}
+M.flashStats = { n = 0 }
+-- Pure: lane i the inner one its way (none further in: lower number in right-hand traffic)?
+function M._innerMost(f, i, leftHand)
+  local j = leftHand and i + 1 or i - 1
+  for _, k in ipairs(f.mine) do if k == j then return false end end
+  return #f.mine >= 2
+end
+-- Flash now? (c.flashHeld: since when it has been held so, kept on c) -> true
+function M._flashWant(c, f, idx, leftHand, lead, gap, myV, want, now)
+  local held = c.d.style ~= 'calm' and not c.pass and lead and gap and M._innerMost(f, idx, leftHand)
+    and gap <= M.FLASH_GAP_M and lead.v >= M.FLASH_MIN_MS and lead.v <= want - 3 and myV <= lead.v + 3
+  if not held then c.flashHeld = nil return false end
+  c.flashHeld = c.flashHeld or now
+  return now - c.flashHeld >= M.FLASH_HELD_S and now >= (c.flashNext or -1e9)
+end
+function M._flash(id, c, leadId)
+  c.flashNext = clock + M.FLASH_EVERY_S
+  local t = clock
+  for i = 1, M.FLASH_TIMES do
+    M.flashQ[#M.flashQ + 1] = { t = t, id = id, cmd = M.FLASH_ON }
+    t = t + M.FLASH_ON_S
+    M.flashQ[#M.flashQ + 1] = { t = t, id = id, cmd = i == M.FLASH_TIMES and M.FLASH_END or M.FLASH_OFF }
+    t = t + M.FLASH_OFF_S
+  end
+  if leadId then M.flashCue[leadId] = { at = clock, by = id } end
+  M.flashStats.n = M.flashStats.n + 1
+end
+function M._flashRun()
+  if #M.flashQ == 0 then return end
+  local keep = {}
+  for _, e in ipairs(M.flashQ) do
+    if e.t <= clock then send(e.id, e.cmd) else keep[#keep + 1] = e end
+  end
+  M.flashQ = keep
+end
+-- Pure: car `byId` behind in lane i within back m -> its entry in others, or nil
+function M._carBehind(f, others, i, byId, back)
+  local c = LN.center(f, i)
+  for _, o in ipairs(others) do
+    if o.id == byId and math.abs(o.lat - c) < f.w * 0.5 + LN.LANE_TOL_M and o.ahead < 0 and -o.ahead <= back then return o end
+  end
+  return nil
+end
+
 local function tick()
   local gt = rawget(_G, 'gameplay_traffic')
   if not (gt and gt.getTrafficData) then return end
   local data = gt.getTrafficData() or {}
   hwLost.n = aiCount(data, be and be.getPlayerVehicleID and be:getPlayerVehicleID(0) or -1)
+  pcall(M._lightsWatch, data)
   pcall(earthOvertake, st.takeOverEarth and st.lanes)
   if earthSpeeding(st.takeOverEarth) then return end   -- (BeamNG.Earth puts its cars back to "legal" first)
   local okM, m = pcall(map.getMap)
@@ -3948,6 +4037,32 @@ function M._sigStepAt(times, p)
   for i, t in ipairs(times) do if t <= p then k = i else break end end
   return k
 end
+-- Where junction `name` is in its cycle now (s from its start), timeline `times` of `dur` s. One seen before carries on
+-- from where it was set last (that cycle run on since): the same step, as long into it (cut to the step's length now).
+-- The cycle's length can change between applies (Earth times it by the fastest road at the junction in the clipped
+-- graph): placed by a clock and the new length alone, a red light jumped to green (the player, 2026-12-12).
+M._sigRec = {}
+function M._sigPlace(name, dur, times)
+  local rec = M._sigRec[name]
+  local p
+  if rec and rec.dur > 0 then
+    local q = (rec.p + (M.sigClock - rec.at)) % rec.dur
+    local k = M._sigStepAt(rec.times, q)
+    if k and #rec.times == #times then
+      local into = q - rec.times[k]
+      local len = (times[k + 1] or dur) - times[k]
+      p = times[k] + math.max(0, math.min(into, len - 0.05))
+    else
+      p = q % dur
+    end
+  else
+    p = (M.sigClock + M._sigOffset(name, dur)) % dur
+  end
+  local copy = {}
+  for i, t in ipairs(times) do copy[i] = t end
+  M._sigRec[name] = { at = M.sigClock, p = p, dur = dur, times = copy }
+  return p
+end
 function M.onTrafficSignalsReset()
   if not st.on then return 0 end
   local ts = rawget(_G, 'core_trafficSignals')
@@ -3959,7 +4074,7 @@ function M.onTrafficSignalsReset()
     local name, dur, times = seq.name, tonumber(seq.totalDuration), seq.timelineTimes
     if type(name) == 'string' and name:sub(1, 4) == 'bne_' and seq.active and not seq.ignoreTimer and dur
       and dur > 1 and dur < 1e5 and type(times) == 'table' and times[1] and type(seq.setStep) == 'function' then
-      local p = (M.sigClock + M._sigOffset(name, dur)) % dur
+      local p = M._sigPlace(name, dur, times)
       local k = M._sigStepAt(times, p)
       if k then
         seq._deltaTime = p - times[k]    -- (the step's time already gone: its end comes that much sooner)
@@ -3978,6 +4093,7 @@ function M.onUpdate(dtReal, dtSim)
   local still = paused(dtSim)
   if not still then
     clock = clock + (dtReal or 0)
+    pcall(M._flashRun)
     pcall(cueUpdate)
     local okP, errP = pcall(pushCapUpdate)
     if not okP then log('E', 'trafficDriverStyles', 'push cap: ' .. tostring(errP)) end
@@ -4073,7 +4189,7 @@ function M.onTrafficStopped()
   cars = {}
   pcall(wrapStock, false)     -- (the traffic's vehicles go: wrapped again on the next start)
 end
-function M.onClientEndMission() cars = {} modCars.ids, modCars.spawning, modCars.nextAt = {}, nil, nil end
+function M.onClientEndMission() cars = {} modCars.ids, modCars.spawning, modCars.nextAt = {}, nil, nil M.flashQ, M.flashCue, M._sigRec = {}, {}, {} end
 
 -- the logger's hooks
 function M.onNavgraphReloaded()
