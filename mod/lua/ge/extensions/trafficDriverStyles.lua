@@ -3928,7 +3928,53 @@ local function paused(dtSim)
 end
 M._paused = paused     -- (tests)
 
+-- BeamNG.Earth's traffic lights keep their cycle. Earth applies its road graph again every few seconds while the
+-- player drives (each map.reset: 143 times in 27 min, 2026-12-12) and makes its lights anew each time
+-- (core_trafficSignals.setupSignals), and the game starts every sequence over from its first step: an approach of the
+-- first phase stood green nearly always, one of the second red nearly always, and a light that got through its
+-- yellow and red went green again at the next apply (the player, P-176 / Mari El). After each reset
+-- (onTrafficSignalsReset) every Earth junction (sequence 'bne_<node>') is set to where its cycle is on a clock of
+-- its own: the game's simulated time plus an offset by its name, so it carries on across applies, and neighbouring
+-- junctions do not all turn together. -> number of sequences set
+M.sigClock = 0
+M.sigStats = { resets = 0, set = 0 }
+function M._sigOffset(name, dur)
+  local h = 5381
+  for i = 1, #name do h = (h * 33 + name:byte(i)) % 2147483647 end
+  return (h % 100000) / 100000 * dur
+end
+function M._sigStepAt(times, p)
+  local k = nil
+  for i, t in ipairs(times) do if t <= p then k = i else break end end
+  return k
+end
+function M.onTrafficSignalsReset()
+  if not st.on then return 0 end
+  local ts = rawget(_G, 'core_trafficSignals')
+  local okL, seqs = pcall(function() return ts and ts.getSequences and ts.getSequences() end)
+  if not (okL and type(seqs) == 'table') then return 0 end
+  M.sigStats.resets = M.sigStats.resets + 1
+  local n = 0
+  for _, seq in ipairs(seqs) do
+    local name, dur, times = seq.name, tonumber(seq.totalDuration), seq.timelineTimes
+    if type(name) == 'string' and name:sub(1, 4) == 'bne_' and seq.active and not seq.ignoreTimer and dur
+      and dur > 1 and dur < 1e5 and type(times) == 'table' and times[1] and type(seq.setStep) == 'function' then
+      local p = (M.sigClock + M._sigOffset(name, dur)) % dur
+      local k = M._sigStepAt(times, p)
+      if k then
+        seq._deltaTime = p - times[k]    -- (the step's time already gone: its end comes that much sooner)
+        local ok = pcall(seq.setStep, seq, k)
+        seq._deltaTime = nil
+        if ok then n = n + 1 end
+      end
+    end
+  end
+  M.sigStats.set = M.sigStats.set + n
+  return n
+end
+
 function M.onUpdate(dtReal, dtSim)
+  M.sigClock = M.sigClock + (dtSim or 0)
   local still = paused(dtSim)
   if not still then
     clock = clock + (dtReal or 0)

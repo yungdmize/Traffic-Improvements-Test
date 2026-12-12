@@ -2271,6 +2271,39 @@ do
   M._origSafeSpawn = origS
 end
 
+-- Earth's traffic lights carry on across its graph applies (each one starts every sequence over: P-176, 2026-12-12)
+do
+  local function seq(name)
+    return { name = name, active = true, totalDuration = 50, timelineTimes = { 0, 20, 23, 25, 45, 48 }, currStep = 0,
+      setStep = function(self, k) self.currStep, self.dt = k, self._deltaTime end }
+  end
+  local a, b, lvl = seq('bne_n1'), seq('bne_n2'), seq('levelSeq')
+  local oldTs = rawget(_G, 'core_trafficSignals')
+  core_trafficSignals = { getSequences = function() return { a, b, lvl } end }
+  local onWas = st.on
+  st.on = true
+  M.sigClock = 1000
+  local n = M.onTrafficSignalsReset()
+  local pA = (1000 + M._sigOffset('bne_n1', 50)) % 50
+  check('signals: Earth junctions set, a level\'s own left', n == 2 and lvl.currStep == 0, n)
+  check('signals: the step where the cycle is', a.currStep == M._sigStepAt(a.timelineTimes, pA)
+    and math.abs(a.dt - (pA - a.timelineTimes[a.currStep])) < 1e-6, a.currStep)
+  check('signals: neighbours not in step', M._sigOffset('bne_n1', 50) ~= M._sigOffset('bne_n2', 50))
+  -- 10 s on, another apply: the same junction 10 s further on its cycle
+  a.currStep = 0
+  M.sigClock = 1010
+  M.onTrafficSignalsReset()
+  local pA2 = (1010 + M._sigOffset('bne_n1', 50)) % 50
+  check('signals: carried on after the next apply', a.currStep == M._sigStepAt(a.timelineTimes, pA2), a.currStep)
+  check('signals: step lookup', M._sigStepAt({ 0, 20, 23 }, 0) == 1 and M._sigStepAt({ 0, 20, 23 }, 21) == 2
+    and M._sigStepAt({ 0, 20, 23 }, 49) == 3)
+  st.on = false
+  a.currStep = 0
+  check('signals: styles off, left alone', M.onTrafficSignalsReset() == 0 and a.currStep == 0)
+  st.on = onWas
+  core_trafficSignals = oldTs
+end
+
 check('unload: earth tuning undone', ng.HALO_M == 0 and ng.RESPAWN_M == ngOwnRespawn)
 check('unload: Earth\'s seam pass its own again, its graph applied again', ng.compactShortEdges == ngOwnCompact and ng.reloads == 2)
 
