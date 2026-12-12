@@ -3089,6 +3089,17 @@ local function tick()
     end
     objs = all
   end
+  -- (and hwTraffic's model cars: drawn only, out of map.objects; a pass ran into its oncoming ones, 2026-12-12)
+  if HW.on() then
+    local all = {}
+    for k, ob in pairs(objs) do all[k] = ob end
+    local pv0 = player >= 0 and getObjectByID(player) or nil
+    local okP0, pp0 = pcall(function() return pv0 and pv0:getPosition() end)
+    if okP0 and pp0 then
+      local okH, nh = pcall(HW.addModelCars, all, pp0.x, pp0.y)
+      if okH and nh and nh > 0 then objs = all end
+    end
+  end
   local okR, rules = pcall(map.getRoadRules)
   local leftHand = okR and type(rules) == 'table' and rules.rightHandDrive == true or false
   trafficLeft = leftHand

@@ -73,5 +73,31 @@ check('highway: switched off, no', H.onItsHighway(200, 5, 0, 1) == false)
 enabled = true
 world.W = nil
 
+-- its model cars (drawn only) into the list our cars look at
+do
+  local cA = { id = 3, tier = 'micro', v = 25, camD = 100 }
+  local cB = { id = 4, tier = 'real', v = 25, camD = 100 }
+  local cC = { id = 5, tier = 'puppet', v = 20, camD = 2000 }
+  local cD = { id = 6, tier = 'near', v = 20, camD = 300 }
+  hwTraffic_main.S = { cor = { order = { 'a', 'b' } }, W = { mic = { a = { cars = { cA, cB } }, b = { cars = { cC, cD } } } } }
+  hwTraffic_main.poseOf = function(c)
+    if c == cA then return 300, 0, 1, -1, 0 end
+    if c == cD then return 900, 0, 1, 1, 0 end
+    return 200, 0, 1, 1, 0
+  end
+  local objs = { [77] = { pos = { x = 0, y = 0 } } }
+  local n = H.addModelCars(objs, 0, 0)
+  local o = objs[H.MODEL_KEY - 3]
+  check('model cars: the near one in', n == 1 and o and o.pos.x == 300 and o.vel.x == -25 and o.hwModel, n)
+  check('model cars: its soft body not twice', objs[H.MODEL_KEY - 4] == nil)
+  check('model cars: far ones out', objs[H.MODEL_KEY - 5] == nil and objs[H.MODEL_KEY - 6] == nil)
+  check('model cars: ours kept', objs[77] ~= nil)
+  enabled = false
+  check('model cars: switched off, none', H.addModelCars({}, 0, 0) == 0)
+  enabled = true
+  hwTraffic_main.S, hwTraffic_main.poseOf = nil, nil
+  check('model cars: an older build, none', H.addModelCars({}, 0, 0) == 0)
+end
+
 print(string.format('%d passed, %d failed', pass, fail))
 os.exit(fail == 0 and 0 or 1)

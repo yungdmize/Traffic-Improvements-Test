@@ -105,4 +105,34 @@ function H.summary()
     active = type(w) == 'table' and w.active or nil, pool = nPool, parked = nParked }
 end
 
+-- Its model cars (drawn only: no body, no collision, not in map.objects) near (px, py), into objs as
+-- { pos, vel, hwModel = true } keyed by a negative id (never a vehicle's). 2026-12-12, P-176 at night: our cars pulled
+-- out to pass into its oncoming model cars, which they never saw. Its soft-body cars ("real") are in map.objects already.
+H.MODEL_KEY = -1000000
+H.MODEL_R_M = 700
+function H.addModelCars(objs, px, py, r)
+  if not H.on() then return 0 end
+  local main = rawget(_G, 'hwTraffic_main')
+  local S = type(main) == 'table' and main.S
+  if not (type(S) == 'table' and type(S.cor) == 'table' and type(S.W) == 'table' and type(S.W.mic) == 'table'
+    and type(main.poseOf) == 'function') then return 0 end
+  r = r or H.MODEL_R_M
+  local n = 0
+  for _, cwId in ipairs(S.cor.order or {}) do
+    local ms = S.W.mic[cwId]
+    for _, c in ipairs(ms and ms.cars or {}) do
+      if c.tier ~= 'real' and c.tier ~= 'player' and not c.removed and (c.camD or 0) < r * 1.5 then
+        local ok, x, y, z, dx, dy = pcall(main.poseOf, c)
+        if ok and x and dx and (x - px) ^ 2 + (y - py) ^ 2 < r * r then
+          local v = tonumber(c.v) or 0
+          objs[H.MODEL_KEY - (tonumber(c.id) or n)] = { pos = { x = x, y = y, z = z or 0 },
+            vel = { x = dx * v, y = dy * v, z = 0 }, hwModel = true }
+          n = n + 1
+        end
+      end
+    end
+  end
+  return n
+end
+
 return H
