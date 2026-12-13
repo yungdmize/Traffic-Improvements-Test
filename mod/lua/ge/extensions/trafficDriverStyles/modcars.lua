@@ -93,6 +93,7 @@ MC.BAD_AFTER = 2
 -- traffic queued behind it ("why did they all stop", in game 2026-12-13). Its respawns are teleports, no new crash: only
 -- the first spawn was counted. Counted with the crashes at spawn (BAD_AFTER).
 MC.BROKEN_DMG = 1000
+MC.HIT_KEEP_S = 300        -- (not after a real crash of its own this long ago or less: a DC5 that hit a car at 120 km/h)
 function MC.brokenStuck(damage) return (tonumber(damage) or 0) >= MC.BROKEN_DMG end
 -- Pure: list without the entries of the models in bad (model -> true).
 function MC.withoutBad(list, bad)

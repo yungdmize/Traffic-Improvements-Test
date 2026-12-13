@@ -1330,7 +1330,10 @@ local function laneControl(id, v, c, tr, nodes, objs, leftHand, limit)
       return
     end
     -- (out on the oncoming lane: from then on driven at the pass speed, M.passSpeed)
-    if p.stage == 'out' then p.inLane = math.abs(f.lat - LN.center(f, p.lane)) < f.w * M.PASS_IN_LANE end
+    if p.stage == 'out' then
+      p.inLane = math.abs(f.lat - LN.center(f, p.lane)) < f.w * M.PASS_IN_LANE
+      p.clear = M.passClear(f, others, myV)
+    end
     if p.stage == 'setup' then
       -- (signalled at the start: a calm or normal driver waits LN.signalLead before pulling out, a reckless one 0.4 s)
       if clock - p.at >= math.max(0.4, LN.signalLead(c.d.style)) then
@@ -1691,10 +1694,28 @@ end
 -- traffic", the user, 2026-12-13). Only once it is mostly on that lane (PASS_IN_LANE of a lane width off its centre):
 -- moving out behind the car passed it keeps to the car's pace. A normal driver at most PASS_CAP_SHARE of the limit;
 -- a hazard's cap (edgeV) kept. -> m/s or nil
-M.PASS_IN_LANE = 0.6
+-- Not with a car ahead it would run into: "set" drives at that speed whatever is in front (the AI's own braking for
+-- traffic is off then). A DC5 half out on the oncoming lane (1.5 m to the side of the car it was passing, 9 m behind
+-- it) was given 151 km/h and ran into the back of it at 112 (in game 2026-12-13): only once it is clear of every car
+-- ahead of it within PASS_CLEAR_AHEAD_M plus PASS_CLEAR_S of its closing speed by PASS_CLEAR_LAT_M to the side
+-- (M.passClear). Mostly on the lane: PASS_IN_LANE of a lane width off its centre (0.6 before).
+M.PASS_IN_LANE = 0.35
+M.PASS_CLEAR_LAT_M = 2.6
+M.PASS_CLEAR_AHEAD_M = 10
+M.PASS_CLEAR_S = 2
+-- -> true when no car (others: ahead, lat, v) is ahead of it within reach and less than PASS_CLEAR_LAT_M to the side
+function M.passClear(f, others, myV)
+  for _, o in ipairs(others or {}) do
+    local reach = M.PASS_CLEAR_AHEAD_M + math.max(0, (myV or 0) - (o.v or 0)) * M.PASS_CLEAR_S
+    if o.ahead and o.ahead > -3 and o.ahead < reach and math.abs((o.lat or 0) - f.lat) < M.PASS_CLEAR_LAT_M then
+      return false
+    end
+  end
+  return true
+end
 function M.passSpeed(c, limit, edgeV)
   local p = c.pass
-  if not (p and p.stage == 'out' and p.inLane and p.v) then return nil end
+  if not (p and p.stage == 'out' and p.inLane and p.clear and p.v) then return nil end
   local v = p.v
   if c.d.style ~= 'reckless' and limit then v = math.min(v, limit * LN.PASS_CAP_SHARE) end
   if edgeV then v = math.min(v, edgeV) end
@@ -3943,7 +3964,10 @@ local function modCarsUpdate()
           if st.log then pcall(LOG.note, id, 'modCarStuck', { model = m.model }) end
           -- (stuck with a broken car's damage: counted as a crash at spawn, M._modCarCrashed)
           local mo = map and map.objects and map.objects[id]
-          if MC.brokenStuck(mo and mo.damage) then pcall(M._modCarCrashed, id, m.model, 'stuck broken') end
+          local hitAt = modCars.hit and modCars.hit[id]
+          if MC.brokenStuck(mo and mo.damage) and not (hitAt and clock - hitAt < MC.HIT_KEEP_S) then
+            pcall(M._modCarCrashed, id, m.model, 'stuck broken')
+          end
         end
       else
         m.stillSince = nil
@@ -4285,6 +4309,9 @@ function M.onTrafficVehicleCrashed(id, data)
   local c = cars[id]
   if modCars.ids[id] and c and c.model and MC.spawnCrash(data and data.speed, clock - (c.bornAt or -1e9)) then
     M._modCarCrashed(id, c.model, 'spawn')
+  elseif modCars.ids[id] then
+    modCars.hit = modCars.hit or {}
+    modCars.hit[id] = clock                 -- (a real crash: its damage is that, not a broken build)
   end
 end
 -- A mod car's model "crashed" at its spawn (or stuck broken, MC.brokenStuck): BAD_AFTER times, left out for good.

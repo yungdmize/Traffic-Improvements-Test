@@ -1710,16 +1710,25 @@ end
 
 -- out on the oncoming lane: driven at the pass plan's speed ("set"), only once mostly on that lane
 do
-  local rc = { d = { style = 'reckless' }, pass = { stage = 'setup', v = 33, inLane = true } }
+  local rc = { d = { style = 'reckless' }, pass = { stage = 'setup', v = 33, inLane = true, clear = true } }
   check('pass speed: not while still setting up', M.passSpeed(rc, 27.8) == nil)
   rc.pass.stage, rc.pass.inLane = 'out', false
   check('pass speed: not before it is on the oncoming lane', M.passSpeed(rc, 27.8) == nil)
   rc.pass.inLane = true
   check('pass speed: reckless, the plan\'s speed (no cap)', M.passSpeed(rc, 27.8) == 33)
   check('pass speed: a hazard\'s cap kept', M.passSpeed(rc, 27.8, 20) == 20)
-  local nc = { d = { style = 'normal' }, pass = { stage = 'out', v = 45, inLane = true } }
+  rc.pass.clear = false
+  check('pass speed: not with a car ahead it would run into', M.passSpeed(rc, 27.8) == nil)
+  rc.pass.clear = true
+  local fr = { lat = 1.75, w = 3.5 }
+  check('pass clear: the car passed 9 m ahead, 1.5 m to the side: not clear',
+    not M.passClear(fr, { { ahead = 9, lat = 0.25, v = 31 } }, 40.8))
+  check('pass clear: beside it a lane over: clear', M.passClear(fr, { { ahead = 4, lat = -1.75, v = 31 } }, 40.8))
+  check('pass clear: one far ahead: clear', M.passClear(fr, { { ahead = 60, lat = 1.75, v = 31 } }, 33))
+  check('pass clear: one behind: clear', M.passClear(fr, { { ahead = -10, lat = 1.75, v = 31 } }, 40))
+  local nc = { d = { style = 'normal' }, pass = { stage = 'out', v = 45, inLane = true, clear = true } }
   check('pass speed: normal, PASS_CAP_SHARE of the limit at most', math.abs(M.passSpeed(nc, 20) - 20 * 1.3) < 1e-9)
-  check('pass speed: going back in, none', M.passSpeed({ d = rc.d, pass = { stage = 'back', v = 33, inLane = true } }, 27.8) == nil)
+  check('pass speed: going back in, none', M.passSpeed({ d = rc.d, pass = { stage = 'back', v = 33, inLane = true, clear = true } }, 27.8) == nil)
 end
 
 -- the road frame along the car's heading, whichever way round the tracking has its nodes
