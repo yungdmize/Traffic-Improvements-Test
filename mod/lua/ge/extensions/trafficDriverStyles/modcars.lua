@@ -88,6 +88,12 @@ end
 MC.SPAWN_CRASH_S = 4
 MC.SPAWN_CRASH_MS = 8
 MC.BAD_AFTER = 2
+-- A mod car stuck (the stuck check) with BROKEN_DMG damage or more is one broken at its spawn: an Alfa Giulia build came
+-- out of every spawn and every respawn with ~12,900 damage, drove a second on its launch speed and stood in its lane, the
+-- traffic queued behind it ("why did they all stop", in game 2026-12-13). Its respawns are teleports, no new crash: only
+-- the first spawn was counted. Counted with the crashes at spawn (BAD_AFTER).
+MC.BROKEN_DMG = 1000
+function MC.brokenStuck(damage) return (tonumber(damage) or 0) >= MC.BROKEN_DMG end
 -- Pure: list without the entries of the models in bad (model -> true).
 function MC.withoutBad(list, bad)
   if not bad or next(bad) == nil then return list end

@@ -64,6 +64,7 @@ local wb = MC.withoutBad(list, { audia7 = true })
 local anyA7 = false
 for _, e in ipairs(wb) do if e.model == 'audia7' then anyA7 = true end end
 check('a model left out is not drawn from', not anyA7 and #wb > 0 and MC.withoutBad(list, {}) == list)
+check('stuck broken: 12,925 damage yes, 300 or none no', MC.brokenStuck(12925) and not MC.brokenStuck(300) and not MC.brokenStuck(nil))
 check('spawn crash: standing 0.3 s after its spawn yes; at speed, or 6 s on, no', MC.spawnCrash(0, 0.3)
   and not MC.spawnCrash(20, 0.3) and not MC.spawnCrash(0, 6) and not MC.spawnCrash(0, nil))
 

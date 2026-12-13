@@ -3941,6 +3941,9 @@ local function modCarsUpdate()
           m.stillSince = nil
           pcall((gt.forceTeleport == guardedTeleport and origTeleport) or gt.forceTeleport, id)
           if st.log then pcall(LOG.note, id, 'modCarStuck', { model = m.model }) end
+          -- (stuck with a broken car's damage: counted as a crash at spawn, M._modCarCrashed)
+          local mo = map and map.objects and map.objects[id]
+          if MC.brokenStuck(mo and mo.damage) then pcall(M._modCarCrashed, id, m.model, 'stuck broken') end
         end
       else
         m.stillSince = nil
@@ -4281,18 +4284,22 @@ function M.onTrafficVehicleCrashed(id, data)
   -- (a mod car "crashing" standing right after its spawn: twice, its model left out for good, MC.SPAWN_CRASH_*)
   local c = cars[id]
   if modCars.ids[id] and c and c.model and MC.spawnCrash(data and data.speed, clock - (c.bornAt or -1e9)) then
-    modCars.spawnCrashes = modCars.spawnCrashes or {}
-    local n = (modCars.spawnCrashes[c.model] or 0) + 1
-    modCars.spawnCrashes[c.model] = n
-    if st.log then pcall(LOG.note, id, 'modCarSpawnCrash', { model = c.model, n = n }) end
-    if n >= MC.BAD_AFTER then
-      st.modCarsBad = st.modCarsBad or {}
-      st.modCarsBad[c.model] = true
-      pcall(saveSettings)
-      if st.log then pcall(LOG.note, id, 'modCarBad', { model = c.model }) end
-      log('W', 'trafficDriverStyles', 'mod car left out of the traffic (crashes at every spawn): ' .. tostring(c.model))
-      dropModCar(id, 'crashes at spawn')
-    end
+    M._modCarCrashed(id, c.model, 'spawn')
+  end
+end
+-- A mod car's model "crashed" at its spawn (or stuck broken, MC.brokenStuck): BAD_AFTER times, left out for good.
+function M._modCarCrashed(id, model, why)
+  modCars.spawnCrashes = modCars.spawnCrashes or {}
+  local n = (modCars.spawnCrashes[model] or 0) + 1
+  modCars.spawnCrashes[model] = n
+  if st.log then pcall(LOG.note, id, 'modCarSpawnCrash', { model = model, n = n, why = why }) end
+  if n >= MC.BAD_AFTER then
+    st.modCarsBad = st.modCarsBad or {}
+    st.modCarsBad[model] = true
+    pcall(saveSettings)
+    if st.log then pcall(LOG.note, id, 'modCarBad', { model = model }) end
+    log('W', 'trafficDriverStyles', 'mod car left out of the traffic (crashes at every spawn): ' .. tostring(model))
+    dropModCar(id, 'crashes at spawn')
   end
 end
 function M.onAiReport(id, tag, s) pcall(LOG.onAi, id, tag, s) end
