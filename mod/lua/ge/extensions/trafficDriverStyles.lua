@@ -477,7 +477,12 @@ M.SPAWN_TRIES = 4
 M.SPAWN_STEP_M = 80
 M.spawnHeld = { n = 0, moved = 0 }
 -- -> id, along, speed of a car that gets to (px, py) too soon, or nil
-function M._spawnDanger(px, py, list)
+-- (sdx, sdy: the road's axis at the spot (findSafeSpawnPoint's dir: which way the car will face is picked after, its
+-- lane): a car driving along that road may get one put facing it, driven off towards it at once (the launch), the two
+-- closing at both speeds: SPAWN_ONC_MS more counted. A Ford put 90 m in front of a CX-5 doing 90 km/h the other way,
+-- both launched, met head on 2 s later, in game 2026-12-13.)
+M.SPAWN_ONC_MS = 28
+function M._spawnDanger(px, py, list, sdx, sdy)
   local n = list and #list or (be and be.getObjectCount and be:getObjectCount()) or 0
   for i = 1, n do
     local o = list and list[i] or be:getObject(i - 1)
@@ -495,7 +500,9 @@ function M._spawnDanger(px, py, list)
           local fx, fy = d.x / dl, d.y / dl
           local rx, ry = px - p.x, py - p.y
           local along, lat = rx * fx + ry * fy, math.abs(rx * fy - ry * fx)
-          if lat < M.SPAWN_LAT_M and along > 0 and along < LN.SPAWN_CLEAR_M + speed * LN.SPAWN_CLOSE_S then
+          local closing = speed
+          if sdx and sdy and math.abs(sdx * fx + sdy * fy) > 0.5 then closing = speed + M.SPAWN_ONC_MS end
+          if lat < M.SPAWN_LAT_M and along > 0 and along < LN.SPAWN_CLEAR_M + closing * LN.SPAWN_CLOSE_S then
             return id, along, speed
           end
         end
@@ -510,7 +517,8 @@ function M._safeSpawn(startPos, startDir, minDist, maxDist, targetDist, options,
   if not (st.on and type(sd) == 'table' and sd.pos) then return sd, valid end
   local mn, mx, td = tonumber(minDist) or 100, tonumber(maxDist) or 500, tonumber(targetDist)
   for k = 1, M.SPAWN_TRIES do
-    local ok, id, along, speed = pcall(M._spawnDanger, sd.pos.x, sd.pos.y)
+    local dir = sd.dir
+    local ok, id, along, speed = pcall(M._spawnDanger, sd.pos.x, sd.pos.y, nil, dir and dir.x, dir and dir.y)
     if not (ok and id) then
       if k > 1 then M.spawnHeld.moved = M.spawnHeld.moved + 1 end
       return sd, valid

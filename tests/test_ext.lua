@@ -2280,6 +2280,9 @@ do
   check('spawn: 29 m before a car at 30 m/s: taken', id == 5 and math.abs(along - 29) < 0.1, id)
   check('spawn: 29 m before a standing car: free', M._spawnDanger(29, 0, { veh(5, 0, 0, 0) }) == nil)
   check('spawn: 150 m before a car at 30 m/s: free', M._spawnDanger(150, 0, { veh(5, 0, 0, 30) }) == nil)
+  check('spawn: 95 m before a car at 25 m/s, along its road: one put facing it closes at both speeds',
+    M._spawnDanger(100, 0, { veh(5, 0, 0, 25) }, -1, 0) ~= nil and M._spawnDanger(100, 0, { veh(5, 0, 0, 25) }) == nil)
+  check('spawn: a car crossing the road there: its own speed only', M._spawnDanger(100, 0, { veh(5, 0, 0, 25) }, 0, 1) == nil)
   check('spawn: behind a car: free', M._spawnDanger(-20, 0, { veh(5, 0, 0, 30) }) == nil)
   check('spawn: on a road 20 m to the side: free', M._spawnDanger(29, 20, { veh(5, 0, 0, 30) }) == nil)
   -- the search moved on along the road: the second spot further on is taken
