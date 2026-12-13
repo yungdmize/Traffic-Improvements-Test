@@ -1247,7 +1247,7 @@ local function oncomingPlan(c, f, others, tr, nodes, leftHand, limit, myV, lead,
   local qV = math.max(lead.v, last.v)
   -- (by the car's power per tonne: a weak one's margin smaller, its speeding up counted, LN.passPower)
   local over, accel = LN.passPower(c.hp, c.kg, normal and LN.NORMAL_PASS_OVER_MS or LN.PASS_OVER_MS)
-  local t, need = LN.passPlan(gap + (lastAhead - lead.ahead), qV, 5, limit, over, normal and LN.NORMAL_ROOM_M or nil, accel)
+  local t, need, passV = LN.passPlan(gap + (lastAhead - lead.ahead), qV, 5, limit, over, normal and LN.NORMAL_ROOM_M or nil, accel)
   if not t then return nil, 'too long', { gap = math.floor(gap), leadKmh = math.floor(lead.v * 3.6), cars = cars } end
   local bend = bendAhead(nodes, tr.pos, tr.n1, tr.n2, need)
   if not bend or bend > LN.STRAIGHT_DEG then return nil, 'bend', { deg = bend and math.floor(bend), need = math.floor(need) } end
@@ -1257,7 +1257,7 @@ local function oncomingPlan(c, f, others, tr, nodes, leftHand, limit, myV, lead,
   if not LN.oncomingClear(f, others, lane, need) then return nil, 'oncoming', { need = math.floor(need) } end
   local fb = LN.fastBehind(f, others, f.idx, myV)
   if fb then return nil, 'fast behind', { other = fb.id } end
-  return { lane = lane, last = last, lastAhead = lastAhead, cars = cars, qV = qV, t = t, need = need }
+  return { lane = lane, last = last, lastAhead = lastAhead, cars = cars, qV = qV, t = t, need = need, passV = passV }
 end
 
 -- One look at a car's lanes (every second, every half second during a pass). want: the speed it wants (m/s).
@@ -1329,6 +1329,8 @@ local function laneControl(id, v, c, tr, nodes, objs, leftHand, limit)
       end
       return
     end
+    -- (out on the oncoming lane: from then on driven at the pass speed, M.passSpeed)
+    if p.stage == 'out' then p.inLane = math.abs(f.lat - LN.center(f, p.lane)) < f.w * M.PASS_IN_LANE end
     if p.stage == 'setup' then
       -- (signalled at the start: a calm or normal driver waits LN.signalLead before pulling out, a reckless one 0.4 s)
       if clock - p.at >= math.max(0.4, LN.signalLead(c.d.style)) then
@@ -1348,7 +1350,7 @@ local function laneControl(id, v, c, tr, nodes, objs, leftHand, limit)
           finishPass(id, c)                 -- (the reset turns its signal off)
           return
         end
-        p.lead, p.first, p.qV = plan.last.id, lead0.id, plan.qV
+        p.lead, p.first, p.qV, p.v = plan.last.id, lead0.id, plan.qV, plan.passV
         lead = plan.last
         laneShift(id, v, LN.center(f, p.lane) - f.lat, c)
         p.stage, p.shiftAt, p.outAt = 'out', clock, clock
@@ -1672,7 +1674,7 @@ local function laneControl(id, v, c, tr, nodes, objs, leftHand, limit)
   -- (vehicle ai.lua); sent after "off", as it was until 2026-12-01, it undid both, and every pass stayed in its own lane
   -- at the road's limit until given up as stuck)
   send(id, 'ai.reset() ai.driveInLane("off") ai.setSpeedMode("off")')
-  c.pass = { lead = last.id, first = lead.id, lane = lane, at = clock, stage = 'setup', home = f.idx, qV = qV }
+  c.pass = { lead = last.id, first = lead.id, lane = lane, at = clock, stage = 'setup', home = f.idx, qV = qV, v = plan.passV }
   c.sig, c.sigOff = nil, nil           -- (the reset turned any off)
   c.pass.outSide = signalOn(id, c, LN.center(f, lane) - f.lat, math.max(0.4, LN.signalLead(c.d.style)) + LN.signalFor(myV))
   c.sent, c.sentMode = nil, nil
@@ -1680,6 +1682,23 @@ local function laneControl(id, v, c, tr, nodes, objs, leftHand, limit)
   c.heldSince, c.oncSince = nil, nil
   if st.log then pcall(LOG.note, id, 'passStart', { sty = c.d.style, lead = lead.id, last = last.id, cars = cars, gap = math.floor(gap),
     leadKmh = math.floor(lead.v * 3.6), need = math.floor(need), t = math.floor(t * 10) / 10 }) end
+end
+
+-- The speed of a car out on the oncoming lane passing (c.pass.v: the pass plan's, the car passed + its power's margin,
+-- LN.passPlan), sent as "set": with the speed mode off or a limit the AI kept to its own pace on the road, the cars
+-- in its way included, and a pass at 117 km/h slowed to 102 against a car doing 78; one from 50 km/h took 8 s to 85,
+-- both given up as stuck and back in ("they pass very slowly and almost always go back in, afraid of the oncoming
+-- traffic", the user, 2026-12-13). Only once it is mostly on that lane (PASS_IN_LANE of a lane width off its centre):
+-- moving out behind the car passed it keeps to the car's pace. A normal driver at most PASS_CAP_SHARE of the limit;
+-- a hazard's cap (edgeV) kept. -> m/s or nil
+M.PASS_IN_LANE = 0.6
+function M.passSpeed(c, limit, edgeV)
+  local p = c.pass
+  if not (p and p.stage == 'out' and p.inLane and p.v) then return nil end
+  local v = p.v
+  if c.d.style ~= 'reckless' and limit then v = math.min(v, limit * LN.PASS_CAP_SHARE) end
+  if edgeV then v = math.min(v, edgeV) end
+  return v
 end
 
 -- -> true when done with it (launched or not to be)
@@ -3320,7 +3339,15 @@ local function tick()
       -- role put "legal" back after the reset, and a reckless Phaeton passed at the road's 70 km/h a car doing 83, 6 s
       -- without gaining a metre, in game 2026-12-01 00:05)
       local resend = c.pass ~= nil or (c.resendUntil ~= nil and clock < c.resendUntil)
-      if c.d.style == 'reckless' then
+      if M.passSpeed(c, limit, edgeV) then
+        -- (out on the oncoming lane: the pass speed itself, "set", and harder; M.passSpeed)
+        c.cap = M.passSpeed(c, limit, edgeV)
+        if resend or c.sentMode ~= 'set' or not c.sent or math.abs(c.cap - c.sent) >= MIN_CHANGE or clock - c.at >= RESEND_S then
+          c.sentAggr = LN.pushAggr(c.d.aggression)
+          cmd = string.format('ai.setSpeedMode("set") ai.setSpeed(%.2f) ai.setAggression(%.3f)', c.cap, c.sentAggr)
+          c.sentMode, c.sent = 'set', c.cap
+        end
+      elseif c.d.style == 'reckless' then
         local cap = camCap and S.brakeCap('reckless', math.huge, camCap, math.max(0, camDist)) or nil
         if cap and cap >= 70 then cap = nil end
         if edgeV then cap = math.min(cap or math.huge, edgeV) end
@@ -3353,6 +3380,10 @@ local function tick()
             or clock - c.at >= RESEND_S) then
           cmd = string.format('ai.setSpeedMode("limit") ai.setSpeed(%.2f) ai.setAggression(%.3f)', cap, c.d.aggression)
           c.sentMode, c.sent = 'limit', cap
+        elseif not cap and c.sentMode == 'set' then
+          -- (no cap of its own after a pass at "set": the road's limit again, not the pass speed for good)
+          cmd = string.format('ai.setSpeedMode("legal") ai.setAggression(%.3f)', c.d.aggression)
+          c.sentMode, c.sent = 'legal', nil
         end
       end
       if cmd then cmd = cmd .. S.WAIT_CMD end

@@ -1708,6 +1708,20 @@ do
   traffic[86], map.objects[86], map.objects[87] = nil, nil, nil
 end
 
+-- out on the oncoming lane: driven at the pass plan's speed ("set"), only once mostly on that lane
+do
+  local rc = { d = { style = 'reckless' }, pass = { stage = 'setup', v = 33, inLane = true } }
+  check('pass speed: not while still setting up', M.passSpeed(rc, 27.8) == nil)
+  rc.pass.stage, rc.pass.inLane = 'out', false
+  check('pass speed: not before it is on the oncoming lane', M.passSpeed(rc, 27.8) == nil)
+  rc.pass.inLane = true
+  check('pass speed: reckless, the plan\'s speed (no cap)', M.passSpeed(rc, 27.8) == 33)
+  check('pass speed: a hazard\'s cap kept', M.passSpeed(rc, 27.8, 20) == 20)
+  local nc = { d = { style = 'normal' }, pass = { stage = 'out', v = 45, inLane = true } }
+  check('pass speed: normal, PASS_CAP_SHARE of the limit at most', math.abs(M.passSpeed(nc, 20) - 20 * 1.3) < 1e-9)
+  check('pass speed: going back in, none', M.passSpeed({ d = rc.d, pass = { stage = 'back', v = 33, inLane = true } }, 27.8) == nil)
+end
+
 -- the road frame along the car's heading, whichever way round the tracking has its nodes
 do
   local f1 = M._roadFrame(nodes, { n1 = 'm1', n2 = 'm2', pos = P(2500, -1.75), dirVec = { x = 1, y = 0, z = 0 } })
