@@ -3958,7 +3958,7 @@ local function modCarsUpdate()
       end
       if still then
         m.stillSince = m.stillSince or clock
-        if clock - m.stillSince >= MC.STUCK_S then
+        if clock - m.stillSince >= M._stuckAfter(id) then
           m.stillSince = nil
           pcall((gt.forceTeleport == guardedTeleport and origTeleport) or gt.forceTeleport, id)
           if st.log then pcall(LOG.note, id, 'modCarStuck', { model = m.model }) end
@@ -4307,12 +4307,24 @@ function M.onTrafficVehicleCrashed(id, data)
   end
   -- (a mod car "crashing" standing right after its spawn: twice, its model left out for good, MC.SPAWN_CRASH_*)
   local c = cars[id]
+  if modCars.ids[id] and c and clock - (c.bornAt or -1e9) <= MC.SPAWN_CRASH_S then
+    modCars.bump = modCars.bump or {}
+    modCars.bump[id] = clock                -- (a bump right after its spawn or respawn: M._stuckAfter)
+  end
   if modCars.ids[id] and c and c.model and MC.spawnCrash(data and data.speed, clock - (c.bornAt or -1e9)) then
     M._modCarCrashed(id, c.model, 'spawn')
   elseif modCars.ids[id] then
     modCars.hit = modCars.hit or {}
     modCars.hit[id] = clock                 -- (a real crash: its damage is that, not a broken build)
   end
+end
+-- How long a mod car stands still before it is taken away: MC.STUCK_S, MC.BUMP_STUCK_S after a bump right after its
+-- (re)spawn. An SLS put back on the road at 54 km/h hit something 0.3 s on (1,536 damage), the stock traffic took it for
+-- a crash and it stood in its lane 15 s, the cars behind it with it, until the stuck check took it (in game 2026-12-13).
+function M._stuckAfter(id)
+  local b = modCars.bump and modCars.bump[id]
+  if b and clock - b < MC.BUMP_KEEP_S then return MC.BUMP_STUCK_S end
+  return MC.STUCK_S
 end
 -- A mod car's model "crashed" at its spawn (or stuck broken, MC.brokenStuck): BAD_AFTER times, left out for good.
 function M._modCarCrashed(id, model, why)

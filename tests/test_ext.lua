@@ -1708,6 +1708,12 @@ do
   traffic[86], map.objects[86], map.objects[87] = nil, nil, nil
 end
 
+-- a mod car not bumped at its respawn waits the usual stuck time
+do
+  local MCm = require('trafficDriverStyles/modcars')
+  check('stuck wait: no bump, the usual', M._stuckAfter(987654) == MCm.STUCK_S and MCm.BUMP_STUCK_S < MCm.STUCK_S)
+end
+
 -- out on the oncoming lane: driven at the pass plan's speed ("set"), only once mostly on that lane
 do
   local rc = { d = { style = 'reckless' }, pass = { stage = 'setup', v = 33, inLane = true, clear = true } }

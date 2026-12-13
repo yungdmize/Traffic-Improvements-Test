@@ -63,6 +63,8 @@ MC.UNPATCH = 'if _tdsSoftPush2 and thrusters then thrusters.applyVelocity = _tds
 -- (should one break all the same:) a mod car standing still STUCK_S (active, its own driving, no car within STUCK_AHEAD_M ahead, no junction near) is
 -- broken all the same: taken away like a respawn, seen or not (standing in the lane, it was run into, the player too).
 MC.STUCK_S = 12
+MC.BUMP_STUCK_S = 3        -- (after a bump right after its (re)spawn: trafficDriverStyles M._stuckAfter)
+MC.BUMP_KEEP_S = 30
 MC.STUCK_AHEAD_M = 40
 MC.STUCK_MS = 1
 MC.HW_MOVES = 3          -- landed on one of hwTraffic's highways, unseen: sent elsewhere at most this many times ...
