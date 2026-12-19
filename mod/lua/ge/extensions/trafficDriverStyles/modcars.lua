@@ -40,6 +40,9 @@ MC.PUSH_MAX_MS = 14
 -- gear at a time, and only off the brakes). Loaded here, with the wrapper that starts it.
 MC.GEAR_LOAD = '\nif not trafficDriverStyles_launchGear and extensions and extensions.load then '
   .. 'pcall(extensions.load, "trafficDriverStyles_launchGear") end'
+-- ... and the warm engine (warmEngine.lua: no vapour from a cold exhaust in winter), in every car the same way
+MC.WARM_LOAD = '\nif not trafficDriverStyles_warmEngine and extensions and extensions.load then '
+  .. 'pcall(extensions.load, "trafficDriverStyles_warmEngine") end'
 local function softPush(cap)
   return MC.NO_SPIN .. '\nif thrusters and type(thrusters.applyVelocity) == "function" and not _tdsSoftPush2 then '
     .. '_tdsSoftPush2 = _tdsSoftPush or thrusters.applyVelocity; thrusters.applyVelocity = function(vel, dt, node) '
@@ -49,17 +52,18 @@ local function softPush(cap)
     .. 'if _ok and _l and _l > _m then if _m <= 0 then return end vel = vel * (_m / _l) end end '
     .. 'local _r = _tdsSoftPush2(vel, dt, node) '
     .. 'if trafficDriverStyles_launchGear then pcall(trafficDriverStyles_launchGear.arm, dt) end return _r end end'
-    .. MC.GEAR_LOAD
+    .. MC.GEAR_LOAD .. MC.WARM_LOAD
 end
 MC.NO_LAUNCH = softPush(MC.PUSH_MAX_MS)       -- a mod car
 MC.SOFT_LAUNCH = softPush(nil)                -- a stock traffic car
 -- Both taken out again (the car given back to the game or over to hwTraffic, the styles switched off or unloaded):
 -- thrusters.applyVelocity and beamngEarth_spawnMotion as they were before, no push cap left, the gear helper
--- (launchGear.lua) unloaded.
+-- (launchGear.lua) and the warm engine (warmEngine.lua) unloaded.
 MC.UNPATCH = 'if _tdsSoftPush2 and thrusters then thrusters.applyVelocity = _tdsSoftPush2 end _tdsSoftPush2 = nil '
   .. 'if _tdsSpawnMotion0 ~= nil then beamngEarth_spawnMotion = _tdsSpawnMotion0 or nil _tdsSpawnMotion0 = nil end '
   .. '_tdsPushCap = nil '
-  .. 'if trafficDriverStyles_launchGear and extensions and extensions.unload then pcall(extensions.unload, "trafficDriverStyles_launchGear") end'
+  .. 'if trafficDriverStyles_launchGear and extensions and extensions.unload then pcall(extensions.unload, "trafficDriverStyles_launchGear") end '
+  .. 'if trafficDriverStyles_warmEngine and extensions and extensions.unload then pcall(extensions.unload, "trafficDriverStyles_warmEngine") end'
 -- (should one break all the same:) a mod car standing still STUCK_S (active, its own driving, no car within STUCK_AHEAD_M ahead, no junction near) is
 -- broken all the same: taken away like a respawn, seen or not (standing in the lane, it was run into, the player too).
 MC.STUCK_S = 12

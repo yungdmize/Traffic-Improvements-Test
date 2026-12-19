@@ -487,17 +487,18 @@ S.LATE_M = { calm = -10, normal = 25 }
 
 -- The cap now, from the cap here and a lower one dist metres ahead: what still lets the driver brake down to it in
 -- time. -> m/s
-function S.brakeCap(style, capHere, capAhead, dist)
+-- accel: the braking (m/s^2) the road's grip gives at most (nil: the style's own).
+function S.brakeCap(style, capHere, capAhead, dist, accel)
   if not capAhead or not capHere or capAhead >= capHere then return capHere end
-  local a = S.BRAKE[style] or 2
+  local a = math.min(S.BRAKE[style] or 2, accel or math.huge)
   local d = math.max(0, dist + (S.LATE_M[style] or 0))
   return math.min(capHere, math.sqrt(capAhead * capAhead + 2 * a * d))
 end
 
 -- How far ahead to look (m) at speed v (m/s): the braking distance down from v plus a margin.
-function S.lookDist(v)
+function S.lookDist(v, accel)
   v = math.max(tonumber(v) or 0, 14)
-  return math.min(600, v * v / (2 * 1.6) + 60)
+  return math.min(600, v * v / (2 * math.min(1.6, accel or 1.6)) + 60)
 end
 
 -- The label over a car: "calm 60 / 60", "normal 72 / 60", "reckless -- / 60" (caps in km/h).

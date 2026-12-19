@@ -115,7 +115,7 @@ local function geared(code)
   local loaded, armed = {}, {}
   local env
   env = setmetatable({ thrusters = { applyVelocity = function() end },
-    extensions = { load = function(n) loaded[#loaded + 1] = n env.trafficDriverStyles_launchGear = { arm = function(dt) armed[#armed + 1] = dt end } end } },
+    extensions = { load = function(n) loaded[#loaded + 1] = n env[n] = { arm = function(dt) armed[#armed + 1] = dt end } end } },
     { __index = _G })
   assert(load(code, 'w', 't', env))()
   assert(load(code, 'w', 't', env))()                 -- (sent again on the next respawn: loaded once)
@@ -124,10 +124,11 @@ local function geared(code)
   return loaded, armed
 end
 local ld, ar = geared(MC.SOFT_LAUNCH)
-check('gear: loaded once with the launch wrapper', #ld == 1 and ld[1] == 'trafficDriverStyles_launchGear', #ld)
+check('gear, warm engine: loaded once with the launch wrapper', #ld == 2 and ld[1] == 'trafficDriverStyles_launchGear'
+  and ld[2] == 'trafficDriverStyles_warmEngine', #ld)
 check('gear: armed by each push with its time (0.5 at least)', #ar == 2 and ar[1] == 0.5 and ar[2] == 0.8)
 local ld2, ar2 = geared(MC.NO_LAUNCH)
-check('gear: a mod car too', #ld2 == 1 and #ar2 == 2)
+check('gear: a mod car too', #ld2 == 2 and #ar2 == 2)
 local _, n0b = capped(MC.SOFT_LAUNCH, 0)
 check('gear: no push (cap 0), still nothing pushed', n0b == 0)
 

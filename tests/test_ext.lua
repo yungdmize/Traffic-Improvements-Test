@@ -87,6 +87,42 @@ check('unchanged cap not resent', #cmds[1] == nBefore)
 for _ = 1, 9 do M.onUpdate(0.6) end
 check('resent after RESEND_S', #cmds[1] > nBefore)
 
+-- a slippery road: slower, softer, the AI told the grip; a dry one again: all of it taken back
+do
+  local grip = 0.4
+  package.loaded['beamngEarth/winter'] = { AI_MARGIN = 1, aiParams = function()
+    return grip and { staticFrictionCoefMult = 0.95 * grip } or nil end }
+  local function sentSince(id, n, what)
+    for i = n + 1, #cmds[id] do if cmds[id][i]:find(what, 1, true) then return cmds[id][i] end end
+  end
+  traffic[1].tracking.pos, traffic[1].pos = P(210, 0), P(210, 0)
+  for _ = 1, 9 do M.onUpdate(0.6) end
+  local n = #cmds[1]
+  for _ = 1, 9 do M.onUpdate(0.6) end
+  local s = sentSince(1, n, 'setSpeedMode("limit")')
+  check('slippery: the cap lower', s and speedOf(s) * 3.6 < 75 and speedOf(s) * 3.6 > 45, s)
+  local w = sentSince(1, 0, 'winterDrive.set(')
+  check('slippery: the car told the grip', w ~= nil)
+  check('slippery: the aggression held', s and tonumber(s:match('setAggression%(([%d%.]+)%)')) <= 0.25, s)
+  -- an icy spot in its way
+  winterRoadGrip = { getSettings = function() return { on = true, traffic = true } end, getSpots = function()
+    return { { x = 260, y = 0, z = 0, ux = 1, uy = 0, hl = 10, hw = 3, fs = 0.3 } } end }
+  traffic[1].tracking.dirVec = { x = 1, y = 0, z = 0 }
+  n = #cmds[1]
+  M.onUpdate(0.6)
+  local ice = sentSince(1, n, 'setSpeedMode("limit")')
+  check('ice ahead: slower before it', ice and speedOf(ice) < speedOf(s), ice)
+  winterRoadGrip = nil
+  traffic[1].tracking.dirVec = nil
+  grip = nil
+  n = #cmds[1]
+  M.onUpdate(0.6)
+  check('dry again: the car\'s own planning back', sentSince(1, n, 'winterDrive.set(nil)') ~= nil)
+  check('dry again: the full limit', speedOf(last(1)) and math.abs(speedOf(last(1)) * 3.6 - 90) < 0.1, last(1))
+  package.loaded['beamngEarth/winter'] = nil
+  traffic[1].tracking.pos, traffic[1].pos = P(380, 0), P(380, 0)
+end
+
 -- the road without a posted limit: the graph's speed limit
 car(2, 'a', 'b', 50, 20)
 M.onUpdate(0.6)

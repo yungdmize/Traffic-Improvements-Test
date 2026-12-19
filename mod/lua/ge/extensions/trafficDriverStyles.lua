@@ -22,6 +22,7 @@ local MC = require('trafficDriverStyles/modcars')
 local OB = require('trafficDriverStyles/obstacles')
 local SM = require('trafficDriverStyles/seams')
 local HW = require('trafficDriverStyles/hwcompat')
+M.WN = require('trafficDriverStyles/winter')     -- (a field: the file is at Lua's 200 locals)
 -- Mod cars in the traffic (modcars.lua): ids (id -> {model, config, tries, checkAt}), the one being spawned, when next
 local modCars = { ids = {}, spawning = nil, nextAt = nil, list = nil }
 local modCarsAt = 0
@@ -159,13 +160,16 @@ local function earthCountry()
 end
 M._earthCountry = earthCountry
 
+-- The road's grip now (winter.lua: 1 dry), looked at every tick; 1 with the 'weather' switch off.
+M._grip = 1
 local function weatherFactor()
   if not st.weather then return 1 end
+  local road = M.WN.speedFactor(M._grip)
   local api = earthApi()
-  if not (api and api.weather) then return 1 end
+  if not (api and api.weather) then return road end
   local ok, w = pcall(api.weather)
-  if not ok or type(w) ~= 'table' then return 1 end
-  return S.weatherFactor(w.rain, w.snow)
+  if not ok or type(w) ~= 'table' then return road end
+  return math.min(road, S.weatherFactor(w.rain, w.snow))     -- (the same weather twice: the slower of the two)
 end
 
 -- BeamNG.Earth's own speeding traffic (the same caps, a milder spread) is off while this mod drives, back on after.
@@ -1254,7 +1258,9 @@ local function oncomingPlan(c, f, others, tr, nodes, leftHand, limit, myV, lead,
   local last, lastAhead, cars = LN.platoon(f, others, f.idx, lead)
   local qV = math.max(lead.v, last.v)
   -- (by the car's power per tonne: a weak one's margin smaller, its speeding up counted, LN.passPower)
+  if M._grip < M.WN.PASS_MIN_G then return nil, 'slippery', { grip = math.floor(M._grip * 100) / 100 } end
   local over, accel = LN.passPower(c.hp, c.kg, normal and LN.NORMAL_PASS_OVER_MS or LN.PASS_OVER_MS)
+  if accel then accel = M.WN.accel(c.d.style, accel, M._grip) end
   local t, need, passV = LN.passPlan(gap + (lastAhead - lead.ahead), qV, 5, limit, over, normal and LN.NORMAL_ROOM_M or nil, accel)
   if not t then return nil, 'too long', { gap = math.floor(gap), leadKmh = math.floor(lead.v * 3.6), cars = cars } end
   local bend = bendAhead(nodes, tr.pos, tr.n1, tr.n2, need)
@@ -1759,6 +1765,7 @@ local function tryLaunch(id, v, c, nodes, wf, data)
   if not bend then return true end                                  -- (the road not known: as placed)
   local limit = limitOf(edgeOf(nodes, tr.n1, tr.n2)) or tonumber(tr.speedLimit)
   local target = S.launchSpeed(c.d, limit, S.cap(c.d, limit, wf))
+  if target and c.d.style == 'reckless' then target = target * (wf or 1) end    -- (the others' by their cap)
   if w.flee then target = S.fleeTarget(target, w.flee, c.hp, c.kg) end
   -- (before a bend: softly, S.softLaunch, not left standing)
   local soft = S.softLaunch(bend)
@@ -1783,6 +1790,7 @@ local function release(id, v)
   if cars[id] then signalOff(id, cars[id]) end
   if cars[id] then send(id, '_tdsRunYellow = false _tdsStopBack = 0') end
   if cars[id] and cars[id].revAt then send(id, OB.REV_UNLOAD) end
+  if cars[id] and cars[id].mu then send(id, M.WN.OFF) end
   if patched[id] then send(id, MC.UNPATCH) patched[id] = nil end     -- (its own launch again, no push cap left)
   if cars[id] and cars[id].sentMode then
     send(id, 'ai.setSpeedMode("legal")')
@@ -1890,6 +1898,7 @@ local function handOver(id, c)
   if c then signalOff(id, c) end
   send(id, '_tdsRunYellow = false _tdsStopBack = 0')
   send(id, OB.REV_UNLOAD)
+  if c and c.mu then send(id, M.WN.OFF) end
   send(id, MC.UNPATCH)
   patched[id] = nil
   if capWatch[id] then capWatch[id] = nil end
@@ -3201,6 +3210,10 @@ local function tick()
   local okM, m = pcall(map.getMap)
   local nodes = okM and m and m.nodes or {}
   local player = be and be.getPlayerVehicleID and be:getPlayerVehicleID(0) or -1
+  local grip = st.weather and M.WN.grip() or 1
+  if st.log and math.abs(grip - M._grip) >= 0.05 then pcall(LOG.note, 0, 'grip', { g = math.floor(grip * 100 + 0.5) / 100 }) end
+  M._grip = grip
+  local iceSpots = M.WN.slippery(grip) and M.WN.spots() or nil
   local wf = weatherFactor()
   -- BeamNG.Earth's loaded ground (its box) and the player's speed, for the cars near its edge
   local ground = nil
@@ -3316,17 +3329,42 @@ local function tick()
         if okS and not seenNow then robotSwapT = clock; pcall(swapRobotVan, id, c) end
       end
       local cmd
+      -- the grip: what the car's AI plans with (winterDrive.lua), how hard it drives, what it can brake with
+      local style = c.d.style
+      local mu = M.WN.plan(style, grip)
+      if mu and (not c.mu or math.abs(mu - c.mu) > 0.01 or clock - (c.muAt or -1e9) >= OB.REV_RESEND_S) then
+        if send(id, M.WN.command(mu)) then c.mu, c.muAt = mu, clock end
+      elseif not mu and c.mu then
+        send(id, M.WN.OFF)
+        c.mu = nil
+      end
+      local aggrBase = M.WN.aggression(style, c.d.aggression, grip)
+      local brakeA = M.WN.slippery(grip) and M.WN.accel(style, 9.81, grip) or nil
       -- a speed camera ahead (or being passed): the style's cap there, braked down to in time
       local camCap, camDist = nil, nil
       if st.cameras and tr and tr.pos and tr.dirVec then
         local dx, dy = tr.dirVec.x, tr.dirVec.y
         local dl = math.sqrt(dx * dx + dy * dy)
         if dl > 0.01 then
-          local cam, dist = CAM.ahead(CAM.near(), tr.pos.x, tr.pos.y, dx / dl, dy / dl, S.lookDist(v.speed) + 60)
+          local cam, dist = CAM.ahead(CAM.near(), tr.pos.x, tr.pos.y, dx / dl, dy / dl, S.lookDist(v.speed, brakeA) + 60)
           if cam then camCap, camDist = CAM.capAt(c.d.style, cam.ms, limit), dist end
         end
       end
       c.cam = camCap and camDist or nil
+      -- an icy or snowy spot in its way (Winter Road Grip's): down to its speed before it, held over it
+      local spotV = nil
+      if iceSpots and limit and tr and tr.pos and tr.dirVec then
+        local dx, dy = tr.dirVec.x, tr.dirVec.y
+        local dl = math.sqrt(dx * dx + dy * dy)
+        if dl > 0.01 then
+          local f, d = M.WN.spotAhead(iceSpots, tr.pos.x, tr.pos.y, tr.pos.z, dx / dl, dy / dl, S.lookDist(v.speed, brakeA))
+          if f then
+            local at = math.max(M.WN.SPOT_MIN_MS, limit * wf * f)
+            spotV = math.sqrt(at * at + 2 * brakeA * 0.6 * math.max(0, d - 10))      -- (gently: under its full braking)
+          end
+        end
+      end
+      c.spotCap = spotV
       -- a seen car near BeamNG.Earth's ground edge, heading out: slower than the player, so it is not taken away
       local edgeV = nil
       if st.noPopOut and ground and tr and tr.pos and tr.dirVec then
@@ -3341,6 +3379,7 @@ local function tick()
         end
       end
       c.edgeCap = edgeV
+      if spotV then edgeV = math.min(edgeV or math.huge, spotV) end
       -- lanes: keeping to its side, passing (every second; every half second during a pass)
       if (st.lanes or st.overtake or c.pass) and tr and tr.pos and clock >= (c.laneAt or 0) then
         c.laneAt = clock + ((c.pass or c.moving) and 0.45 or 0.95)
@@ -3372,18 +3411,18 @@ local function tick()
         -- (out on the oncoming lane: the pass speed itself, "set", and harder; M.passSpeed)
         c.cap = M.passSpeed(c, limit, edgeV)
         if resend or c.sentMode ~= 'set' or not c.sent or math.abs(c.cap - c.sent) >= MIN_CHANGE or clock - c.at >= RESEND_S then
-          c.sentAggr = LN.pushAggr(c.d.aggression)
+          c.sentAggr = LN.pushAggr(aggrBase)
           cmd = string.format('ai.setSpeedMode("set") ai.setSpeed(%.2f) ai.setAggression(%.3f)', c.cap, c.sentAggr)
           c.sentMode, c.sent = 'set', c.cap
         end
       elseif c.d.style == 'reckless' then
-        local cap = camCap and S.brakeCap('reckless', math.huge, camCap, math.max(0, camDist)) or nil
+        local cap = camCap and S.brakeCap('reckless', math.huge, camCap, math.max(0, camDist), brakeA) or nil
         if cap and cap >= 70 then cap = nil end
         if edgeV then cap = math.min(cap or math.huge, edgeV) end
         c.cap = cap
         -- (pushed from behind, laneControl: harder, LN.pushAggr; its caps kept)
-        local aggr = (c.pushUntil and clock < c.pushUntil) and LN.pushAggr(c.d.aggression) or c.d.aggression
-        local aggrNew = math.abs(aggr - (c.sentAggr or c.d.aggression)) > 0.005
+        local aggr = (c.pushUntil and clock < c.pushUntil) and LN.pushAggr(aggrBase) or aggrBase
+        local aggrNew = math.abs(aggr - (c.sentAggr or aggrBase)) > 0.005
         if cap then
           if resend or aggrNew or c.sentMode ~= 'limit' or not c.sent or math.abs(cap - c.sent) >= MIN_CHANGE or clock - c.at >= RESEND_S then
             cmd = string.format('ai.setSpeedMode("limit") ai.setSpeed(%.2f) ai.setAggression(%.3f)', cap, aggr)
@@ -3396,10 +3435,10 @@ local function tick()
       else
         local cap = S.cap(c.d, limit, wf)
         if cap and st.lookahead and tr and tr.n1 ~= '' and tr.pos then
-          local ahead, at = lowestAhead(nodes, c.d, tr.pos, tr.n1, tr.n2, S.lookDist(v.speed), wf)
-          cap = S.brakeCap(c.d.style, cap, ahead, at or 0)
+          local ahead, at = lowestAhead(nodes, c.d, tr.pos, tr.n1, tr.n2, S.lookDist(v.speed, brakeA), wf)
+          cap = S.brakeCap(c.d.style, cap, ahead, at or 0, brakeA)
         end
-        if cap and camCap then cap = S.brakeCap(c.d.style, cap, camCap, math.max(0, camDist)) end
+        if cap and camCap then cap = S.brakeCap(c.d.style, cap, camCap, math.max(0, camDist), brakeA) end
         if cap and adj then cap = math.max(4, cap + adj) end
         -- (passing: faster than the car passed, LN.passCap; not while going back in)
         if cap and c.pass and (c.pass.stage == 'setup' or c.pass.stage == 'out') and c.pass.qV then cap = LN.passCap(cap, c.pass.qV, limit) end
@@ -3407,11 +3446,11 @@ local function tick()
         c.cap = cap
         if cap and (resend or c.sentMode ~= 'limit' or not c.sent or math.abs(cap - c.sent) >= MIN_CHANGE
             or clock - c.at >= RESEND_S) then
-          cmd = string.format('ai.setSpeedMode("limit") ai.setSpeed(%.2f) ai.setAggression(%.3f)', cap, c.d.aggression)
+          cmd = string.format('ai.setSpeedMode("limit") ai.setSpeed(%.2f) ai.setAggression(%.3f)', cap, aggrBase)
           c.sentMode, c.sent = 'limit', cap
         elseif not cap and c.sentMode == 'set' then
           -- (no cap of its own after a pass at "set": the road's limit again, not the pass speed for good)
-          cmd = string.format('ai.setSpeedMode("legal") ai.setAggression(%.3f)', c.d.aggression)
+          cmd = string.format('ai.setSpeedMode("legal") ai.setAggression(%.3f)', aggrBase)
           c.sentMode, c.sent = 'legal', nil
         end
       end
@@ -3568,7 +3607,7 @@ local function drawWindow()
     if im.Button('New drivers for every car##tds_new') then cars = {} end
     im.Separator()
     if im.Checkbox('Slow down before a lower limit ahead##tds_la', p.lookahead) then st.lookahead, changed = p.lookahead[0], true end
-    if im.Checkbox('Slower in rain and snow (BeamNG.Earth)##tds_w', p.weather) then st.weather, changed = p.weather[0], true end
+    if im.Checkbox('Drive by the weather and the road\'s grip (BeamNG.Earth)##tds_w', p.weather) then st.weather, changed = p.weather[0], true end
     if im.Checkbox('Switch BeamNG.Earth\'s own speeding off##tds_e', p.earth) then
       st.takeOverEarth, changed = p.earth[0], true
       if not st.takeOverEarth then earthSpeeding(false) pcall(earthOvertake, false) end

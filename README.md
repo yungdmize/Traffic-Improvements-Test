@@ -26,7 +26,11 @@ A new style is drawn every time the game creates a traffic car anew.
 - **Where the limit comes from.** On BeamNG.Earth it is the posted limit of the road (OpenStreetMap `maxspeed`). On other maps it is the limit of the game's road graph, the one the traffic keeps to without the mod.
 - **What the mod controls.** The speed cap, the aggression and lane moves. Braking for bends, junctions, traffic lights and cars ahead stays with the game's AI.
 - **Cars it leaves alone.** The police, chases, cars fleeing after a crash and the player's car.
-- **Weather** (BeamNG.Earth). Calm and normal drivers are up to 15 % slower in rain and up to 30 % in snow.
+- **Weather and grip** (BeamNG.Earth, and Winter Road Grip where installed). Calm and normal drivers are up to 15 % slower in rain and up to 30 % in falling snow, and slower by the road's grip after it stopped: about 20 % on asphalt at -10 °C, 30 % on packed snow, 40 % on ice. On a slippery road every driver, reckless ones too:
+  - brakes and corners within 50-70 % of the real grip, and is softer on the throttle;
+  - starts slower after a respawn;
+  - does not pass on the oncoming lane on snow or ice;
+  - slows before an icy or snowy spot in its way. Reckless drivers still have no speed limit otherwise.
 - **Lower limit ahead.** Drivers slow down before a sign with a lower limit, not after it.
 - **BeamNG.Earth's own speeding.** While the mod is on, Earth's own traffic speeding (at most +18 %) and its highway overtaking are switched off so the two don't fight over the same cars; they come back when the mod is switched off.
 - **Police.** The game's police may chase a traffic driver who is clearly speeding (over 1.2× the limit and over 60 km/h), so reckless drivers get caught now and then.
